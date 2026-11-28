@@ -630,7 +630,6 @@ window.addEventListener('load', function() {
   }
   marker.on('dragstart', function() { marker.closeTooltip(); });
   marker.on('dragend', function() {
-    btn.textContent = 'Snapping to nearest road...';
     calculating(true);
     var snapped;
     snapToRoad(marker.getLatLng())
@@ -786,7 +785,6 @@ window.addEventListener('load', function() {
   var runId = 0;   // a newer drop or address wins over an older calculation still in flight
   function recompute(lat, lon) {
     var my = ++runId;
-    btn.textContent = 'Calculating commute times...';
     calculating(true);
     var res = {lat: lat, lon: lon};
     return computeMode('bicycle', lat, lon)

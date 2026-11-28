@@ -71,7 +71,7 @@ LAYER_INFO = {
     PARK_LAYER: "How full on-street parking typically is on each side of each block: parked cars divided by legal spaces, averaged over the study hours (about 8 am to 10 pm). Green = easy to find a spot, red = usually full; over 100% means cars parked in unmarked or illegal space. Covers only the neighborhoods SDOT studied, mostly paid-parking areas, and the newest counts are from 2019. Typical values, not live. Source: City of Seattle SDOT Annual Parking Study (2014–2019) and SDOT Blockface layer (City of Seattle open data).",
     EST_LAYER: "How hard street parking tends to be, as a smooth neighborhood-scale surface. Measure: cars seen in Mapillary street photos per legal space (SDOT Blockface), using Mapillary's automatic car detection, up to 3 photos per block, mostly daytime photos from 2019 to 2025. Background: each block takes the median of photographed blocks within 200 m (one block's photos are too noisy alone), blended into a continuous surface over about 100 m. Faded = few photographed blocks nearby; blank = no photographed block within 200 m, or water. Red streets = usually full: at least 1 car seen per 2 legal spaces in the median of 2 or more photos on different days, on blocks with 8+ legal spaces (about as packed as a street photo can show). Darker = more cars per space compared with the rest of the area; it is a relative measure, not a count of open spaces, and not live. Zoom in to street level to see each block's own numbers. Outside Seattle (Shoreline and Kenmore to Burien and Renton, east to Bellevue, Kirkland and Redmond) there is no count of legal spaces, so they are estimated from OpenStreetMap street length, calibrated on Seattle's counted blocks; suburban main roads are left out unless OpenStreetMap tags them with parking. Suburban values are rougher. Source: Mapillary images and detections (CC BY-SA); City of Seattle SDOT Blockface; OpenStreetMap.",
     "Bike to work": "How long it takes to bike to the work pin. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
-    "Drive to work": "How long it takes to drive to the work pin, without traffic. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
+    "Drive to work": "How long it takes to drive between home and the work pin. Use the Drive traffic slider for typical weekday traffic by hour (default pin only): TomTom historic traffic, driving away from work, so it matches the evening commute best; None = empty roads. Without the slider, or with a moved pin, times have no traffic. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
 }
 
 def iso_band_text(mins, prev):
@@ -538,6 +538,14 @@ WORK_CSS = """
   .work-note { font-size: 12px; color: #444; margin: 6px 0 8px; }
   #work-input { width: 100%; padding: 8px; box-sizing: border-box; font-size: 14px; }
   .work-msg { font-size: 12px; color: #a00; min-height: 16px; margin-top: 4px; }
+  .traffic-ctl { background: rgba(255,255,255,.95); border-radius: 10px; padding: 8px 10px; width: 150px;
+    font: 12px var(--ui-font); box-shadow: var(--ui-shadow, 0 1px 4px rgba(0,0,0,.3)); }
+  .traffic-ctl .t-title { font-weight: 600; font-size: 11px; color: #333; }
+  .traffic-ctl .t-val { font-weight: 700; font-size: 13px; color: #08306b; margin: 2px 0 4px; }
+  .traffic-ctl input { width: 100%; margin: 0; accent-color: #2b5c8a; }
+  .traffic-ctl .t-ends { display: flex; justify-content: space-between; font-size: 10px; color: #666; }
+  .traffic-ctl .t-note { font-size: 10px; color: #666; margin-top: 4px; line-height: 1.3; }
+  .traffic-ctl.off .t-val, .traffic-ctl.off input { opacity: .45; }
   .calc-banner { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1200;
     display: none; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 999px;
     background: rgba(20,24,32,.88); color: #fff; font: 600 14px var(--ui-font);
@@ -783,10 +791,72 @@ window.addEventListener('load', function() {
     drawBands(bikeGroup, 'Bike to work', res.bike);
     drawBands(driveGroup, 'Drive to work', res.drive);
     setKeyBands(60);
+    trafficSync(false);
   }
   function restoreOriginal() {
     bikeGroup.clearLayers(); original.bike.forEach(function(l) { bikeGroup.addLayer(l); });
     driveGroup.clearLayers(); original.drive.forEach(function(l) { driveGroup.addLayer(l); });
+    setKeyBands(null);
+    if (window.restyleIsochrones) window.restyleIsochrones();
+    trafficSync(true);
+  }
+
+  // ---- Time-of-day traffic slider (default pin only: rings are calculated ahead of time) ----
+  var TRAFFIC = __TRAFFIC__;
+  var atDefault = true;
+  function trafficSync(isDefault) { atDefault = isDefault; if (TRAFFIC) showTraffic(); }
+  if (TRAFFIC) {
+    var tDir = TRAFFIC.directions[0];
+    var tHours = Object.keys(TRAFFIC[tDir]).map(Number)
+      .filter(function(h) { return h !== TRAFFIC.baseline; }).sort(function(a, b) { return a - b; });
+    var tStops = [TRAFFIC.baseline].concat(tHours);     // first stop: no traffic
+    var TKEY = 'trafficStop';
+    var fmtHour = function(h) { return (h % 12 || 12) + (h < 12 ? ' am' : ' pm'); };
+    var TrafficControl = L.Control.extend({
+      options: {position: 'topleft'},
+      onAdd: function() {
+        var d = L.DomUtil.create('div', 'traffic-ctl');
+        d.innerHTML = '<div class="t-title">Drive traffic</div><div class="t-val" id="t-val"></div>' +
+          '<input id="t-range" type="range" min="0" max="' + (tStops.length - 1) + '" step="1">' +
+          '<div class="t-ends"><span>None</span><span>' + fmtHour(tHours[tHours.length - 1]) + '</span></div><div class="t-note" id="t-note"></div>';
+        L.DomEvent.disableClickPropagation(d);
+        L.DomEvent.disableScrollPropagation(d);
+        return d;
+      }
+    });
+    var tCtl = new TrafficControl();
+    map.addControl(tCtl);
+    var tRange = document.getElementById('t-range');
+    var saveStop = null;
+    try { saveStop = localStorage.getItem(TKEY); } catch (e) {}
+    tRange.value = saveStop !== null ? saveStop : String(Math.max(0, tStops.indexOf(17)));
+    tRange.addEventListener('input', function() {
+      try { localStorage.setItem(TKEY, tRange.value); } catch (e) {}
+      showTraffic();
+    });
+    var syncVisible = function() { tCtl.getContainer().style.display = map.hasLayer(driveGroup) ? '' : 'none'; };
+    map.on('overlayadd overlayremove', syncVisible);
+    syncVisible();
+  }
+  function showTraffic() {
+    var box = tCtl.getContainer(), i = +tRange.value, h = tStops[i];
+    var val = document.getElementById('t-val'), note = document.getElementById('t-note');
+    box.classList.toggle('off', !atDefault);
+    tRange.disabled = !atDefault;
+    if (!atDefault) {
+      val.textContent = 'No traffic';
+      note.textContent = 'Traffic times are only for the default pin (333 Dexter).';
+      return;
+    }
+    var label = i === 0 ? 'Drive, no traffic' :
+      (tDir === 'home' ? 'Drive from work, leaving ' : 'Drive to work, arriving by ') + fmtHour(h);
+    val.textContent = i === 0 ? 'No traffic' : (tDir === 'home' ? 'Leaving work at ' : 'Arriving at work by ') + fmtHour(h);
+    note.textContent = i === 0 ? 'Empty roads, like 3 am.' :
+      tDir === 'home' ? 'Typical weekday traffic, driving away from work.' : 'Typical weekday traffic.';
+    drawBands(driveGroup, label, TRAFFIC[tDir][String(h)].map(function(f) {
+      var g = f.geometry;
+      return {mins: f.minutes, coords: g.type === 'Polygon' ? [g.coordinates] : g.coordinates};
+    }));
     setKeyBands(null);
     if (window.restyleIsochrones) window.restyleIsochrones();
   }
@@ -830,6 +900,7 @@ window.addEventListener('load', function() {
       recompute(saved.lat, saved.lon);
     }
   } else {
+    trafficSync(true);
     open();  // first visit: ask
   }
 
@@ -866,6 +937,12 @@ window.addEventListener('load', function() {
 """
 
 
+def traffic_json():
+    """Drive rings by time of day for the default pin (build_traffic_isochrones.py), or 'null'."""
+    path = ROOT / "output" / "traffic_isochrones.json"
+    return path.read_text() if path.exists() else "null"
+
+
 def client_water_json():
     """Compact water mask for the browser: water bodies over 0.2 km2, simplified to 40 m, 5-decimal coordinates.
     Returned as a JSON list of polygons (each a list of [lon, lat] rings)."""
@@ -897,7 +974,8 @@ def add_work_prompt(m, marker_name, bike_name, drive_name):
           .replace("__BIKE__", bike_name).replace("__DRIVE__", drive_name)
           .replace("__ISO_COLORS__", json.dumps({str(k): v for k, v in ISO_COLORS.items()}))
           .replace("__LAT__", repr(DEST[0])).replace("__LON__", repr(DEST[1]))
-          .replace("__WATER__", client_water_json()))
+          .replace("__WATER__", client_water_json())
+          .replace("__TRAFFIC__", traffic_json()))
     m.get_root().header.add_child(folium.Element(
         '<script src="https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>'))
     m.get_root().script.add_child(folium.Element(js))

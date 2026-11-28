@@ -3,6 +3,7 @@
 .census_key
 .traveltime_keys
 .mapillary_key
+.tomtom_key
 
 # local environment
 .venv/

@@ -5,17 +5,19 @@ Color layers (one at a time, each with its own legend):
     Block groups (40 km):  median household income, renter share, median home value, median gross rent
     ZIP codes (25 km):     typical home value, typical rent
 Overlays (checkboxes):
-    Residential parking zones, bike isochrones, drive isochrones
+    Permit parking zones (RPZ), street parking occupancy, bike isochrones, drive isochrones
 Always visible:
     Commute Times key (isochrone colors)
 
 Output: output/combined_map.html
 """
 
+import base64
 import csv
 import html
 import json
 import math
+import re
 from pathlib import Path
 
 import branca.colormap as cm
@@ -23,14 +25,29 @@ import folium
 import folium.plugins
 import geopandas as gpd
 
+from build_parking_surface import ramp as surface_ramp
+
 ROOT = Path(__file__).parent
 DATA = ROOT / "data"
 OUT = ROOT / "output" / "combined_map.html"
 DEST = (47.6219275, -122.3434557)  # 333 Dexter Ave N
 BG_RADIUS_KM = 40
 MISSING = -500000000
-ISO_COLORS = {20: "#1a9850", 30: "#91cf60", 40: "#fee08b", 50: "#fc8d59", 60: "#d73027",
-              70: "#9970ab", 80: "#5e3c99", 90: "#2d004b"}
+ISO_COLORS = {20: "#08306b", 30: "#08519c", 40: "#2171b5", 50: "#4292c6", 60: "#6baed6", 70: "#9ecae1", 80: "#c6dbef", 90: "#deebf7"}
+# Satellite basemap only: bright plasma ramp (near = yellow, far = purple), white outlines, lighter fill
+# Street parking occupancy classes (% of legal spaces filled). SDOT aims for 70-85%.
+PARK_LAYER = "How full (SDOT counts, 2014–19)"
+PARK_BREAKS = [50, 70, 85, 100]
+PARK_COLORS = ["#1a9850", "#91cf60", "#fee08b", "#fc8d59", "#d73027"]
+# Photo-based parking estimate (Seattle)
+EST_LAYER = "Street parking pressure (street photos)"
+EST_ZOOM = 16   # block lines appear from this zoom; below it, only the smooth surface
+# "Usually full" blocks, drawn red at every zoom: strong evidence only
+FULL_RATIO = 0.5    # at least 1 car seen per 2 legal spaces (about as many as a street photo can show)
+FULL_PHOTOS = 2     # agreed on by the median of 2+ photos taken on different days
+FULL_SPACES = 8     # small blocks excluded: 2 cars on a 4-space block is not evidence
+FULL_COLOR = "#e3001b"
+ISO_COLORS_SAT = {20: "#f0f921", 30: "#fdca26", 40: "#fb9f3a", 50: "#ed7953", 60: "#d8576b", 70: "#bd3786", 80: "#9c179e", 90: "#7201a8"}
 
 
 def haversine_km(a, b):
@@ -44,23 +61,23 @@ CENSUS = ("U.S. Census Bureau, American Community Survey 5-year estimates (2020�
           "block groups; pulled from the Census API")
 ZILLOW = "Zillow Research, ZIP-level public data (latest month: Sept 2026)"
 LAYER_INFO = {
-    "Median household income": f"Median household income of residents in each block group. Source: {CENSUS} (table B19013).",
-    "Renter share (%)": f"Share of occupied homes that are rented, by block group. Source: {CENSUS} (table B25003).",
-    "Median home value": f"Median value of owner-occupied homes, by block group. Source: {CENSUS} (table B25077). Self-reported by owners, so may lag the market.",
-    "Median gross rent": f"Median monthly rent including utilities, by block group. Source: {CENSUS} (table B25064).",
-    "ZIP: Typical home value": f"Typical home value in each ZIP code (Zillow Home Value Index, all homes). Source: {ZILLOW}.",
-    "ZIP: Typical rent": f"Typical monthly rent in each ZIP code (Zillow Observed Rent Index, all rentals). Source: {ZILLOW}.",
-    "Residential parking zones": "Seattle Residential Parking Zone (RPZ) areas, where street parking is limited to permit holders. Source: City of Seattle Department of Transportation, Restricted Parking Zones dataset (City of Seattle ArcGIS open data).",
-    "Bike isochrones": "How far you can ride a bike from 333 Dexter Ave N in 20–90 minutes. Source: OpenRouteService cycling routes on OpenStreetMap roads.",
-    "Drive isochrones": "How far you can drive from 333 Dexter Ave N in 20–90 minutes. Source: OpenRouteService driving routes on OpenStreetMap roads.",
+    "Household income": f"Household income of residents in each block group, shown in five classes (quantiles). Source: {CENSUS} (table B19013).",
+    "Share of renters": f"Share of occupied homes that are rented, by block group, shown in fixed classes (0–20%, 20–40%, 40–60%, 60–80%, 80–100%). Source: {CENSUS} (table B25003).",
+    "Median home value": f"Median value of owner-occupied homes, by block group, shown in five classes (quantiles). Source: {CENSUS} (table B25077). Self-reported by owners, so may lag the market.",
+    "Median rent": f"Median monthly rent including utilities, by block group. Source: {CENSUS} (table B25064).",
+    "Typical home value by ZIP": f"Typical home value in each ZIP code (Zillow Home Value Index, all homes). Source: {ZILLOW}.",
+    "Typical rent by ZIP": f"Typical monthly rent in each ZIP code (Zillow Observed Rent Index, all rentals). Source: {ZILLOW}.",
+    "Permit parking zones (RPZ)": "Seattle Residential Parking Zone (RPZ) areas, where street parking is limited to permit holders. Source: City of Seattle Department of Transportation, Restricted Parking Zones dataset (City of Seattle ArcGIS open data).",
+    PARK_LAYER: "How full on-street parking typically is on each side of each block: parked cars divided by legal spaces, averaged over the study hours (about 8 am to 10 pm). Green = easy to find a spot, red = usually full; over 100% means cars parked in unmarked or illegal space. Covers only the neighborhoods SDOT studied, mostly paid-parking areas, and the newest counts are from 2019. Typical values, not live. Source: City of Seattle SDOT Annual Parking Study (2014–2019) and SDOT Blockface layer (City of Seattle open data).",
+    EST_LAYER: "How hard street parking tends to be, as a smooth neighborhood-scale surface. Measure: cars seen in Mapillary street photos per legal space (SDOT Blockface), using Mapillary's automatic car detection, up to 3 photos per block, mostly daytime photos from 2019 to 2025. Background: each block takes the median of photographed blocks within 200 m (one block's photos are too noisy alone), blended into a continuous surface over about 100 m. Faded = few photographed blocks nearby; blank = no photographed block within 200 m, or water. Red streets = usually full: at least 1 car seen per 2 legal spaces in the median of 2 or more photos on different days, on blocks with 8+ legal spaces (about as packed as a street photo can show). Darker = more cars per space compared with the rest of Seattle; it is a relative measure, not a count of open spaces, and not live. Zoom in to street level to see each block's own numbers. Source: Mapillary images and detections (CC BY-SA); City of Seattle SDOT Blockface.",
+    "Bike to work": "How long it takes to bike to the work pin. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
+    "Drive to work": "How long it takes to drive to the work pin, without traffic. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
 }
 
 def iso_band_text(mins, prev):
     """Tooltip for one travel-time band: the ring between the previous band and this one."""
     span = f"{prev}–{mins} min" if prev else f"0–{mins} min"
-    return (f"{span} from 333 Dexter Ave N. Bike = cycling route time; drive = car route time. "
-            "Routes from OpenRouteService using OpenStreetMap roads. Band shows only its own ring, "
-            "not the area inside shorter bands.")
+    return f"{span} to the work pin. Each band shows only its own ring."
 
 def clip_domain(values):
     ordered = sorted(values)
@@ -71,15 +88,76 @@ def legend_html(legend_id, name, fmt, colors, lo, hi):
     gradient = ", ".join(colors)
     info = html.escape(LAYER_INFO.get(name, ""), quote=True)
     return f"""
-    <div id="{legend_id}" style="display:none; position:fixed; bottom:30px; left:50px; z-index:9999;
-         background:white; padding:10px 12px; border-radius:6px; box-shadow:0 0 6px rgba(0,0,0,.3);
-         font:12px Arial, sans-serif; min-width:240px;">
-      <b title="{info}" style="border-bottom:1px dotted #888;">{name}</b><br>
-      <div style="width:240px; height:12px; margin:6px 0 2px; background:linear-gradient(to right, {gradient});"></div>
-      <div style="display:flex; justify-content:space-between; width:240px;">
-        <span>{fmt.format(lo)}</span><span>{fmt.format(hi)}</span>
-      </div>
-      <div style="color:#666; margin-top:4px;">Colors stretch across the 10th–90th percentile.</div>
+    <div id="{legend_id}" class="map-legend color-legend">
+      <b class="legend-title" title="{info}">{name}</b>
+      <div class="grad" style="background:linear-gradient(to right, {gradient});"></div>
+      <div class="grad-labels"><span>{fmt.format(lo)}</span><span>{fmt.format(hi)}</span></div>
+      <div class="legend-note">Colors stretch across the 10th–90th percentile.</div>
+    </div>
+    """
+
+
+def nice_street(desc):
+    """SDOT 'NW 70TH ST BETWEEN 17TH AVE NW AND 18TH AVE NW' -> 'NW 70th St between 17th Ave NW and 18th Ave NW'."""
+    t = str(desc or "").title().replace(" Between ", " between ").replace(" And ", " and ")
+    t = re.sub(r"\b(\d+)(St|Nd|Rd|Th)\b", lambda m: m.group(1) + m.group(2).lower(), t)
+    return re.sub(r"\b(Nw|Ne|Sw|Se|N|S|E|W)\b", lambda m: m.group(1).upper(), t)
+
+
+def parking_color(occ):
+    for brk, color in zip(PARK_BREAKS, PARK_COLORS):
+        if occ < brk:
+            return color
+    return PARK_COLORS[-1]
+
+
+def parking_tip(p):
+    """Tooltip for one blockface of the parking study."""
+    area = re.sub(r"\s*-?\s*(Weekday|Weekend|Saturday|Sunday|Event.*|20\d\d.*)$", "", str(p["study_area"])).strip()
+    street = html.escape(nice_street(p["street"]))
+    parts = [f"<b>{street}</b> ({html.escape(str(p['side']))} side)",
+             f"{html.escape(area)} · {p['year']} study · {p['spaces']} spaces",
+             f"<b>Typically {p['occ']}% full</b>"]
+    if p.get("occ_day") is not None and p.get("occ_eve") is not None:
+        parts.append(f"Daytime {p['occ_day']}% · Evening (5 pm+) {p['occ_eve']}%")
+    return "<br>".join(parts)
+
+
+def parking_legend_html():
+    labels = ["under 50%", "50–70%", "70–85%", "85–100%", "over 100%"]
+    items = "".join(f'<div class="cls"><div class="sw" style="background:{c};"></div><div class="lbl">{l}</div></div>'
+                    for c, l in zip(PARK_COLORS, labels))
+    info = html.escape(LAYER_INFO[PARK_LAYER], quote=True)
+    return f"""
+    <div id="park_legend" class="map-legend park-legend">
+      <b class="legend-title" title="{info}">{PARK_LAYER}</b>
+      <div class="cls-row">{items}</div>
+      <div class="legend-note">Typical share of spaces filled (SDOT counts, 2014–2019). Not live.</div>
+    </div>
+    """
+
+
+def estimate_tip(p):
+    """Street-level hover: this block's own evidence, in plain numbers."""
+    street = html.escape(nice_street(p.get("UNITDESC")))
+    n = int(p.get("photos") or 0)
+    return (f"<b>{street}</b><br>"
+            f"{p['vehicles']:.0f} cars seen (median of {n} photo{'s' if n != 1 else ''}) · {p['seg_spaces']} legal spaces<br>"
+            f"= {p['block_ratio']:.2f} cars per legal space<br>"
+            f"<span style='color:#5b6672'>Latest photo {p.get('latest')} · {p.get('offhours', 0)} of {n} evening/early-morning</span>")
+
+
+def estimate_legend_html(meta, n_full):
+    grad = ", ".join(meta["stops"])
+    info = html.escape(LAYER_INFO[EST_LAYER], quote=True)
+    return f"""
+    <div id="est_legend" class="map-legend est-legend">
+      <b class="legend-title" title="{info}">Street parking pressure</b>
+      <div class="cov-row"><span class="ln" style="background:{FULL_COLOR};height:4px;"></span>Usually full ({n_full:,} blocks): packed in 2+ photos</div>
+      <div class="grad" style="background:linear-gradient(to right, {grad});"></div>
+      <div class="grad-labels"><span>Easier</span><span>Harder</span></div>
+      <div class="legend-note">Background: cars seen per legal space nearby (0 to {meta['vmax']:.2f}+), compared with the rest of Seattle.
+        Faded = few photos nearby. Mostly daytime; not live. Zoom in for each block.</div>
     </div>
     """
 
@@ -87,21 +165,35 @@ def legend_html(legend_id, name, fmt, colors, lo, hi):
 def iso_key_html():
     times = sorted(ISO_COLORS)
     rows = "".join(
-        f'<div title="{html.escape(iso_band_text(m, times[i - 1] if i else 0), quote=True)}" '
-        f'style="display:flex; align-items:center; margin:2px 0;">'
-        f'<span style="display:inline-block; width:22px; height:12px; background:{ISO_COLORS[m]}; '
-        f'border:1px solid #999; margin-right:6px;"></span>{m} min</div>'
+        f'<div class="iso-row" data-min="{m}" title="{html.escape(iso_band_text(m, times[i - 1] if i else 0), quote=True)}">'
+        f'<span class="swatch" style="background:{ISO_COLORS[m]};"></span>{m}</div>'
         for i, m in enumerate(times)
     )
     title_text = html.escape(
-        "Travel-time bands from 333 Dexter Ave N. Hover a band for details. "
-        "Source: OpenRouteService isochrones (bike and drive) on OpenStreetMap roads.", quote=True)
+        "Travel time to the work pin, by bike or car. Drag the pin to move it.", quote=True)
     return (
-        '<div id="iso_legend" style="display:block; position:fixed; bottom:30px; right:20px; z-index:9999; '
-        'background:white; padding:10px 12px; border-radius:6px; box-shadow:0 0 6px rgba(0,0,0,.3); '
-        f'font:12px Arial, sans-serif;"><b title="{title_text}" style="border-bottom:1px dotted #888;">'
-        f'Commute Times</b><div style="margin-top:6px;">{rows}</div></div>'
+        '<div id="iso_legend" class="map-legend iso-key">'
+        f'<b class="iso-title" title="{title_text}">Time to work <span class="unit">minutes</span></b>'
+        f'<div class="iso-rows">{rows}</div></div>'
     )
+
+
+def cv_unreliable(est, moe):
+    """ACS margins are 90% confidence: standard error = MOE / 1.645. Unreliable if CV > 30%."""
+    if est is None or moe is None or est == 0:
+        return True
+    return abs((moe / 1.645) / est) > 0.30
+
+
+def share_unreliable(num, num_moe, den, den_moe):
+    """Standard error of a ratio (ACS formula), then the coefficient of variation of the share."""
+    if not den or num is None or num_moe is None or den_moe is None or num == 0:
+        return True
+    p = num / den
+    se_n, se_d = num_moe / 1.645, den_moe / 1.645
+    inner = se_n ** 2 - p ** 2 * se_d ** 2
+    se_p = math.sqrt(inner if inner > 0 else se_n ** 2 + p ** 2 * se_d ** 2) / den
+    return (se_p / p) > 0.30
 
 
 def load_bg_acs():
@@ -117,14 +209,90 @@ def load_bg_acs():
             return None if v <= MISSING else v
 
         occ, ren = num("B25003_001E"), num("B25003_003E")
+        occ_m, ren_m = num("B25003_001M"), num("B25003_003M")
+        inc, inc_m = num("B19013_001E"), num("B19013_001M")
+        hv, hv_m = num("B25077_001E"), num("B25077_001M")
+        rent, rent_m = num("B25064_001E"), num("B25064_001M")
+        share = (ren / occ) if (occ and ren is not None) else None
         out[geoid] = {
-            "income": num("B19013_001E"),
-            "renter_share": (ren / occ * 100) if occ else None,
-            "home_value": num("B25077_001E"),
-            "rent": num("B25064_001E"),
+            "income": inc,
+            "renter_share": share * 100 if share is not None else None,
+            "home_value": hv,
+            "rent": rent,
             "name": r[idx["NAME"]].split(";")[0],
+            "unreliable": {
+                "income": cv_unreliable(inc, inc_m),
+                "renter_share": share_unreliable(ren, ren_m, occ, occ_m),
+                "home_value": cv_unreliable(hv, hv_m),
+                "rent": cv_unreliable(rent, rent_m),
+            },
         }
     return out
+
+
+import bisect
+import numpy as np
+
+# Perceptually uniform, colorblind-safe ramps (5 classes each)
+CIVIDIS_5 = ["#00204d", "#414d6b", "#7c7b78", "#bcaf6f", "#ffea46"]   # cost layers (home value, rent)
+VIRIDIS_5 = ["#440154", "#3b528b", "#21918c", "#5ec962", "#fde725"]   # income
+ORANGE_5 = ["#fdd0a2", "#fdae6b", "#fd8d3c", "#e6550d", "#a63603"]    # renter share
+
+
+def short_value(v, kind):
+    """Compact label for legend breaks: $473k, $1.4M, 40%."""
+    if kind == "pct":
+        return f"{v:.0f}%"
+    if v >= 1e6:
+        return f"${v / 1e6:.1f}M"
+    if v >= 1e3:
+        return f"${v / 1e3:.0f}k"
+    return f"${v:.0f}"
+
+
+def classed_layer(name, values, fmt, colors, breaks, geoms, show, kind, label_of, flags=None, hatch=False):
+    """Discrete choropleth: each block group gets one of len(colors) classes separated by breaks.
+    Block groups flagged unreliable (flags[key] True) are hatched in their class color."""
+    group = folium.FeatureGroup(name=name, show=show)
+    flags = flags or {}
+    for key, v in values.items():
+        if key not in geoms:
+            continue
+        cls = bisect.bisect_right(breaks, v)
+        unreliable = bool(flags.get(key))
+        fill = f"url(#hatch-{colors[cls][1:]})" if (hatch and unreliable) else colors[cls]
+        tip = f"{label_of(key)}: {fmt.format(v)}"
+        if unreliable:
+            tip += " (less reliable: margin of error above 30% of the estimate)"
+        folium.GeoJson(
+            geoms[key],
+            style_function=lambda _, c=fill: {"fillColor": c, "color": "#333", "weight": 0.5, "fillOpacity": 0.85, "className": "ov-bg"},
+            highlight_function=lambda _: {"weight": 2.5, "color": "#000"},
+            tooltip=tip,
+        ).add_to(group)
+    return group
+
+
+def class_legend_html(legend_id, name, colors, breaks, kind, note=""):
+    """Horizontal class legend: one swatch per class, with its range under it."""
+    edges = [None] + list(breaks) + [None]
+    items = []
+    for i, c in enumerate(colors):
+        if i == 0:
+            rng = f"under {short_value(breaks[0], kind)}"
+        elif i == len(colors) - 1:
+            rng = f"{short_value(breaks[-1], kind)}+"
+        else:
+            rng = f"{short_value(breaks[i - 1], kind)}–{short_value(breaks[i], kind)}"
+        items.append(f'<div class="cls"><div class="sw" style="background:{c};"></div><div class="lbl">{rng}</div></div>')
+    info = html.escape(LAYER_INFO.get(name, ""), quote=True)
+    return f"""
+    <div id="{legend_id}" class="map-legend color-legend">
+      <b class="legend-title" title="{info}">{name}</b>
+      <div class="cls-row">{"".join(items)}</div>
+      <div class="legend-note">{note}</div>
+    </div>
+    """
 
 
 def color_layer(name, values, fmt, colors, geoms, show, tooltip_extra=None):
@@ -141,21 +309,681 @@ def color_layer(name, values, fmt, colors, geoms, show, tooltip_extra=None):
             tip = tooltip_extra(key, v, fmt)
         folium.GeoJson(
             geoms[key],
-            style_function=lambda _, c=fill: {"fillColor": c, "color": "#333", "weight": 0.5, "fillOpacity": 0.7},
+            style_function=lambda _, c=fill: {"fillColor": c, "color": "#333", "weight": 0.5, "fillOpacity": 0.7, "className": "ov-zip"},
             highlight_function=lambda _: {"weight": 2.5, "color": "#000"},
             tooltip=tip,
         ).add_to(group)
     return group, lo, hi
 
 
-def main():
+def hatch_svg(colors):
+    """SVG patterns: each class color with dark diagonal lines, used for unreliable block groups."""
+    pats = "".join(
+        f'<pattern id="hatch-{c[1:]}" patternUnits="userSpaceOnUse" width="6" height="6" patternTransform="rotate(45)">'
+        f'<rect width="6" height="6" fill="{c}"/>'
+        f'<line x1="0" y1="0" x2="0" y2="6" stroke="#222" stroke-width="2" stroke-opacity="0.6"/></pattern>'
+        for c in colors)
+    return f'<svg width="0" height="0" style="position:absolute"><defs>{pats}</defs></svg>'
+
+
+ESRI_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/"
+ESRI_ATTR = "Tiles © Esri — Esri, HERE, Garmin, USGS, NGA, EPA, NPS"
+# Each basemap: list of (service path, is_label_layer, opacity). Label layers sit above the data (markerPane), click-through.
+BASEMAPS = {
+    "light": [("Canvas/World_Light_Gray_Base", False, 1.0), ("Canvas/World_Light_Gray_Reference", True, 1.0)],
+    "topo": [("World_Topo_Map", False, 1.0), ("Reference/World_Reference_Overlay", True, 1.0)],
+    "relief": [("World_Topo_Map", False, 1.0), ("World_Shaded_Relief", False, 0.35),
+               ("Reference/World_Reference_Overlay", True, 1.0)],
+    "dark": [("Canvas/World_Dark_Gray_Base", False, 1.0), ("Canvas/World_Dark_Gray_Reference", True, 1.0)],
+    "imagery": [("World_Imagery", False, 1.0), ("Reference/World_Boundaries_and_Places", True, 0.9)],
+}
+
+
+def add_basemap(m, key):
+    """Add the chosen basemap. Base tiles go in the tile pane; label layers go above the data, click-through."""
+    layers = []
+    for path, is_label, opacity in BASEMAPS[key]:
+        url = f"{ESRI_TILES}{path}/MapServer/tile/{{z}}/{{y}}/{{x}}"
+        if is_label:
+            layer = folium.TileLayer(tiles=url, attr="Labels © Esri", name="Place names", control=False,
+                                     pane="markerPane", className="labels-ref", opacity=opacity,
+                                     max_native_zoom=16, max_zoom=19)
+        else:
+            layer = folium.TileLayer(tiles=url, attr=ESRI_ATTR, name="Base map", control=False, opacity=opacity,
+                                     max_native_zoom=16, max_zoom=19)
+        layer.add_to(m)
+        layers.append(layer)
+    m.get_root().header.add_child(folium.Element("<style>.labels-ref { pointer-events: none; }</style>"))
+    return layers
+
+
+SAT_SWITCH_JS = """
+window.addEventListener('load', function() {
+  var map = __MAP__;
+  var mapLayers = [__DEFAULT_LAYERS__];
+  var ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  var sat = L.tileLayer(ESRI + 'World_Imagery/MapServer/tile/{z}/{y}/{x}',
+                        {attribution: 'Imagery © Esri, Maxar, Earthstar Geographics'});
+  var satLabels = L.tileLayer(ESRI + 'Reference/World_Boundaries_and_Places/MapServer/tile/{z}/{y}/{x}',
+                              {pane: 'markerPane', className: 'labels-ref', opacity: 0.9, maxNativeZoom: 16, maxZoom: 19});
+  var KEY = 'basemapChoice';
+  var buttons = {};
+  var bike = __BIKE__, drive = __DRIVE__;
+  var PALETTES = {map: __ISO_MAP__, sat: __ISO_SAT__};
+  var mode = 'map';
+
+  // One place that decides how a commute ring looks on the current basemap
+  window.isoStyleFor = function(mins) {
+    if (mode === 'sat') {
+      return {fillColor: PALETTES.sat[mins], color: '#ffffff', weight: 1.2, opacity: 0.9, fillOpacity: 0.35};
+    }
+    return {fillColor: PALETTES.map[mins], color: '#1b1b1b', weight: 0.8, opacity: 1, fillOpacity: 0.5};
+  };
+  function applyTo(l) {
+    if (l.feature && l.feature.properties && l.feature.properties.minutes != null) {
+      l.setStyle(window.isoStyleFor(l.feature.properties.minutes)); return;
+    }
+    if (l.options && l.options.mins != null) { l.setStyle(window.isoStyleFor(l.options.mins)); return; }
+    if (l.eachLayer) l.eachLayer(applyTo);
+  }
+  window.restyleIsochrones = function() {
+    map.getPane('overlayPane').style.setProperty('--iso-base', mode === 'sat' ? '0.35' : '0.5');
+    [bike, drive].forEach(function(g) { g.eachLayer(applyTo); });
+    document.querySelectorAll('#iso_legend .iso-row').forEach(function(r) {
+      var sw = r.querySelector('.swatch');
+      if (sw) sw.style.background = PALETTES[mode][r.getAttribute('data-min')];
+    });
+  };
+
+  function use(next) {
+    mode = next;
+    if (mode === 'sat') {
+      mapLayers.forEach(function(l) { if (map.hasLayer(l)) map.removeLayer(l); });
+      sat.addTo(map); satLabels.addTo(map);
+    } else {
+      if (map.hasLayer(sat)) map.removeLayer(sat);
+      if (map.hasLayer(satLabels)) map.removeLayer(satLabels);
+      mapLayers.forEach(function(l) { if (!map.hasLayer(l)) l.addTo(map); });
+    }
+    buttons.map.classList.toggle('on', mode !== 'sat');
+    buttons.sat.classList.toggle('on', mode === 'sat');
+    window.restyleIsochrones();
+    try { localStorage.setItem(KEY, mode); } catch (e) {}
+  }
+
+  var Switch = L.Control.extend({
+    options: {position: 'topleft'},
+    onAdd: function() {
+      var div = L.DomUtil.create('div', 'bm-switch');
+      [['map', 'Map'], ['sat', 'Satellite']].forEach(function(pair) {
+        var b = L.DomUtil.create('button', '', div);
+        b.type = 'button'; b.textContent = pair[1];
+        b.addEventListener('click', function() { use(pair[0]); });
+        buttons[pair[0]] = b;
+      });
+      L.DomEvent.disableClickPropagation(div);
+      return div;
+    }
+  });
+  map.addControl(new Switch());
+
+  // Layer opacity slider (under the basemap switch): fades all data layers in the overlay pane.
+  // Place labels and the work marker live in other panes, so they stay crisp.
+  var OPACITY_KEY = 'layerOpacity';
+  var Opacity = L.Control.extend({
+    options: {position: 'topleft'},
+    onAdd: function() {
+      var div = L.DomUtil.create('div', 'opacity-ctl');
+      var label = L.DomUtil.create('label', '', div);
+      label.textContent = 'Layer opacity';
+      var slider = L.DomUtil.create('input', '', div);
+      slider.type = 'range'; slider.min = '10'; slider.max = '200'; slider.step = '5';
+      var saved = 100;
+      try { saved = parseInt(localStorage.getItem(OPACITY_KEY) || '100', 10); } catch (e) {}
+      slider.value = String(saved);
+      var ends = L.DomUtil.create('div', 'opacity-ends', div);
+      ends.innerHTML = '<span>Lighter</span><span>Darker</span>';
+      function apply(v) {
+        var pane = map.getPane('overlayPane');
+        if (v <= 100) {                       // fade everything
+          pane.style.opacity = String(v / 100);
+          pane.classList.remove('boost');
+        } else {                              // make fills more solid
+          pane.style.opacity = '1';
+          pane.classList.add('boost');
+          pane.style.setProperty('--boost', String(v / 100));
+        }
+        try { localStorage.setItem(OPACITY_KEY, String(v)); } catch (e) {}
+      }
+      slider.addEventListener('input', function() { apply(parseInt(slider.value, 10)); });
+      apply(saved);
+      L.DomEvent.disableClickPropagation(div);
+      L.DomEvent.disableScrollPropagation(div);
+      return div;
+    }
+  });
+  map.addControl(new Opacity());
+  var saved = null;
+  try { saved = localStorage.getItem(KEY); } catch (e) {}
+  use(saved === 'sat' ? 'sat' : 'map');
+});
+"""
+
+SAT_SWITCH_CSS = """
+<style>
+  .bm-switch { display: flex; background: #fff; border-radius: 4px; overflow: hidden;
+    box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .bm-switch button { border: none; background: #fff; color: #222; padding: 5px 10px; font: 12px var(--ui-font); cursor: pointer; }
+  .bm-switch button + button { border-left: 1px solid #ccc; }
+  .bm-switch button.on { background: #2b5c8a; color: #fff; }
+  .opacity-ctl { background: #fff; border-radius: 4px; padding: 4px 8px; box-shadow: 0 1px 4px rgba(0,0,0,.3);
+    font: 11px var(--ui-font); color: #222; display: flex; flex-direction: column; gap: 2px; }
+  .opacity-ctl input { width: 120px; margin: 0; }
+  .opacity-ends { display: flex; justify-content: space-between; font-size: 9px; color: #666; }
+  /* Above 100%: raise each layer's fill opacity from its normal level, up to fully solid */
+  .leaflet-overlay-pane.boost path.ov-bg  { fill-opacity: min(1, calc(0.85 * var(--boost))); }
+  .leaflet-overlay-pane.boost path.ov-zip { fill-opacity: min(1, calc(0.7 * var(--boost))); }
+  .leaflet-overlay-pane.boost path.ov-iso { fill-opacity: min(1, calc(var(--iso-base, 0.5) * var(--boost))); }
+  .leaflet-overlay-pane.boost path.ov-rpz { fill-opacity: min(1, calc(0.25 * var(--boost))); }
+</style>
+"""
+
+
+def add_satellite_switch(m, base_layers, bike_name, drive_name):
+    """Map | Satellite switch inside the map (top-left, under the zoom buttons). Choice saved in the browser."""
+    js = (SAT_SWITCH_JS.replace("__MAP__", m.get_name())
+          .replace("__DEFAULT_LAYERS__", ", ".join(l.get_name() for l in base_layers))
+          .replace("__BIKE__", bike_name).replace("__DRIVE__", drive_name)
+          .replace("__ISO_MAP__", json.dumps({str(k): v for k, v in ISO_COLORS.items()}))
+          .replace("__ISO_SAT__", json.dumps({str(k): v for k, v in ISO_COLORS_SAT.items()})))
+    m.get_root().script.add_child(folium.Element(js))
+    m.get_root().header.add_child(folium.Element(SAT_SWITCH_CSS))
+
+
+WORK_HTML = """
+<div id="work-modal" class="work-modal" style="display:none;">
+  <div class="work-card">
+    <b>Where do you work?</b>
+    <p class="work-note">Type an address, or close this and drag the pin on the map. Bike and drive times recalculate (up to 60 minutes). Saved only in this browser.</p>
+    <input id="work-input" type="text" placeholder="e.g. 400 Broad St, Seattle" autocomplete="off">
+    <div id="work-msg" class="work-msg"></div>
+    <div class="work-actions">
+      <button id="work-reset" type="button">Reset to 333 Dexter</button>
+      <button id="work-skip" type="button">Not now</button>
+      <button id="work-save" type="button">Set</button>
+    </div>
+  </div>
+</div>
+"""
+
+WORK_CSS = """
+<style>
+  .work-pin { background: none; border: none; cursor: grab; }
+  .work-pin:active { cursor: grabbing; }
+  .work-pin svg { filter: drop-shadow(0 2px 3px rgba(0,0,0,.45)); display: block; }
+  .work-tip { font-weight: 700; font-size: 13px; }
+  .work-tip small { display: block; font-weight: 400; font-size: 10px; color: #666; }
+</style>
+<style>
+  .work-btn { background: #2b5c8a; color: #fff; border: none; border-radius: 4px; padding: 6px 10px;
+    font: 600 12px var(--ui-font); cursor: pointer; box-shadow: 0 1px 4px rgba(0,0,0,.3); }
+  .work-modal { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 20000; align-items: center; justify-content: center; }
+  .work-modal.open { display: flex !important; }
+  .work-card { background: #fff; padding: 16px; border-radius: 8px; width: min(360px, 90vw); font: 14px var(--ui-font); box-sizing: border-box; }
+  .work-note { font-size: 12px; color: #444; margin: 6px 0 8px; }
+  #work-input { width: 100%; padding: 8px; box-sizing: border-box; font-size: 14px; }
+  .work-msg { font-size: 12px; color: #a00; min-height: 16px; margin-top: 4px; }
+  .calc-banner { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1200;
+    display: none; align-items: center; gap: 10px; padding: 12px 18px; border-radius: 999px;
+    background: rgba(20,24,32,.88); color: #fff; font: 600 14px var(--ui-font);
+    box-shadow: 0 6px 24px rgba(0,0,0,.3); pointer-events: none; white-space: nowrap; }
+  .calc-banner.on { display: flex; }
+  .calc-banner small { font-weight: 400; opacity: .75; font-size: 12px; }
+  .calc-spin { width: 16px; height: 16px; border-radius: 50%; border: 2px solid rgba(255,255,255,.3);
+    border-top-color: #fff; animation: calc-spin .8s linear infinite; flex: none; }
+  @keyframes calc-spin { to { transform: rotate(360deg); } }
+  .work-actions { display: flex; gap: 8px; justify-content: flex-end; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+  .work-actions button { padding: 6px 10px; font: 12px var(--ui-font); cursor: pointer; }
+  #work-save { background: #2b5c8a; color: #fff; border: none; border-radius: 4px; }
+</style>
+"""
+
+WORK_JS = """
+window.addEventListener('load', function() {
+  var map = __MAP__;
+  var marker = __MARKER__;
+  var bikeGroup = __BIKE__;
+  var driveGroup = __DRIVE__;
+  var ISO_COLORS = __ISO_COLORS__;
+  var DEFAULT = {lat: __LAT__, lon: __LON__};
+  var DEFAULT_LABEL = "Apple · 333 Dexter Ave N";
+  var KEY = "workLocation";
+  var ISO_KEY = "workIsochrones_v2";   // v2: smoothed, clipped rings (older saved copies are ignored)
+  var CUSTOM_BANDS = [20, 30, 40, 50, 60];   // the public routing server caps isochrones at 60 minutes
+  try { localStorage.removeItem('workIsochrones'); } catch (e) {}
+  var original = {bike: bikeGroup.getLayers().slice(), drive: driveGroup.getLayers().slice()};
+  var modal = document.getElementById('work-modal');
+  var input = document.getElementById('work-input');
+  var msg = document.getElementById('work-msg');
+  // 'Set work location' button inside the map (top-left, under the zoom and basemap buttons)
+  var WorkControl = L.Control.extend({
+    options: {position: 'topleft'},
+    onAdd: function() {
+      var b = L.DomUtil.create('button', 'work-btn');
+      b.id = 'work-open'; b.type = 'button'; b.textContent = 'Set work location';
+      L.DomEvent.disableClickPropagation(b);
+      return b;
+    }
+  });
+  map.addControl(new WorkControl());
+  var btn = document.getElementById('work-open');
+  var calcBanner = L.DomUtil.create('div', 'calc-banner', map.getContainer());
+  calcBanner.innerHTML = '<span class="calc-spin"></span><span>Calculating commute times<small> · about 5 seconds</small></span>';
+  function calculating(on) { calcBanner.classList.toggle('on', on); }
+
+  // Larger work pin (dark, briefcase), draggable: drop it anywhere and the commute rings recalculate
+  marker.setIcon(L.divIcon({
+    className: 'work-pin', iconSize: [44, 54], iconAnchor: [22, 52], tooltipAnchor: [18, -32],
+    html: '<svg width="44" height="54" viewBox="0 0 44 54">' +
+          '<path d="M22 52C22 52 4 33 4 20A18 18 0 1 1 40 20C40 33 22 52 22 52Z" fill="#14212f" stroke="#fff" stroke-width="2.5"/>' +
+          '<rect x="17" y="11.5" width="10" height="6" rx="1.5" fill="none" stroke="#fff" stroke-width="2"/>' +
+          '<rect x="11.5" y="15" width="21" height="13" rx="2" fill="#fff"/>' +
+          '<rect x="11.5" y="20.5" width="21" height="1.6" fill="#14212f"/></svg>'}));
+  marker.setZIndexOffset(1000);
+  if (marker.dragging) marker.dragging.enable();
+
+  function setMarker(lat, lon, label) {
+    marker.setLatLng([lat, lon]);
+    marker.unbindTooltip();
+    marker.bindTooltip('<div class="work-tip">' + label + '<small>Drag to move</small></div>',
+                       {permanent: true, direction: 'auto'});
+  }
+  setMarker(DEFAULT.lat, DEFAULT.lon, DEFAULT_LABEL);
+
+  // Drop: snap to the nearest drivable road, name it, save it, recalculate the rings
+  function shortAddress(a) {
+    if (!a) return null;
+    var street = [a.house_number, a.road].filter(Boolean).join(' ');
+    var place = a.neighbourhood || a.suburb || a.city || a.town || '';
+    return street ? street + (place ? ', ' + place : '') : null;
+  }
+  function snapToRoad(ll) {
+    var q = {locations: [{lat: ll.lat, lon: ll.lng}], costing: 'auto'};
+    return fetch('https://valhalla1.openstreetmap.de/locate?json=' + encodeURIComponent(JSON.stringify(q)))
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        var best = null, bestD = Infinity;
+        ((d[0] && d[0].edges) || []).forEach(function(e) {   // edges are not sorted: take the closest
+          var dist = map.distance([e.correlated_lat, e.correlated_lon], ll);
+          if (dist < bestD) { bestD = dist; best = L.latLng(e.correlated_lat, e.correlated_lon); }
+        });
+        return best || ll;
+      })
+      .catch(function() { return ll; });
+  }
+  function addressAt(ll) {
+    var url = 'https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&lat=' +
+              ll.lat.toFixed(6) + '&lon=' + ll.lng.toFixed(6);
+    return fetch(url).then(function(r) { return r.json(); })
+      .then(function(h) { return shortAddress(h && h.address) || 'Your work'; })
+      .catch(function() { return 'Your work'; });
+  }
+  marker.on('dragstart', function() { marker.closeTooltip(); });
+  marker.on('dragend', function() {
+    btn.textContent = 'Snapping to nearest road...';
+    calculating(true);
+    var snapped;
+    snapToRoad(marker.getLatLng())
+      .then(function(ll) { snapped = ll; marker.setLatLng(ll); return addressAt(ll); })
+      .then(function(label) {
+        setMarker(snapped.lat, snapped.lng, label);
+        localStorage.setItem(KEY, JSON.stringify({lat: snapped.lat, lon: snapped.lng, label: label}));
+        return wait(1100);   // routing server: about 1 request per second
+      })
+      .then(function() { recompute(snapped.lat, snapped.lng); });
+  });
+
+  function open() { modal.classList.add('open'); msg.textContent = ''; input.focus(); }
+  function close() { modal.classList.remove('open'); }
+  function wait(ms) { return new Promise(function(res) { setTimeout(res, ms); }); }
+
+  // ---- Geometry helpers (custom-address rings) ----
+  // Valhalla geometry -> MultiPolygon coordinates ([lon, lat])
+  function asMulti(geom) { return geom.type === 'Polygon' ? [geom.coordinates] : geom.coordinates; }
+
+  // Chaikin corner cutting: rounds off the grid stair-steps (2 passes)
+  function smoothRing(ring) {
+    var pts = ring.slice(0, -1);
+    for (var pass = 0; pass < 2; pass++) {
+      var next = [];
+      for (var i = 0; i < pts.length; i++) {
+        var p0 = pts[i], p1 = pts[(i + 1) % pts.length];
+        next.push([0.75 * p0[0] + 0.25 * p1[0], 0.75 * p0[1] + 0.25 * p1[1]]);
+        next.push([0.25 * p0[0] + 0.75 * p1[0], 0.25 * p0[1] + 0.75 * p1[1]]);
+      }
+      pts = next;
+    }
+    pts.push(pts[0]);
+    return pts;
+  }
+  function smoothMulti(multi) {
+    return multi.map(function(poly) { return poly.map(function(r) { return r.length > 3 ? smoothRing(r) : r; }); });
+  }
+  function bboxOf(multi) {
+    var b = [Infinity, Infinity, -Infinity, -Infinity];
+    multi.forEach(function(poly) { poly[0].forEach(function(c) {
+      if (c[0] < b[0]) b[0] = c[0]; if (c[1] < b[1]) b[1] = c[1];
+      if (c[0] > b[2]) b[2] = c[0]; if (c[1] > b[3]) b[3] = c[1];
+    }); });
+    return b;
+  }
+  // Water polygons (Puget Sound, lakes) with their bounding boxes, for quick filtering
+  var WATER = (__WATER__).map(function(poly) { return {poly: poly, bbox: bboxOf([poly])}; });
+  function waterNear(b) {
+    return WATER.filter(function(w) {
+      return !(w.bbox[0] > b[2] || w.bbox[2] < b[0] || w.bbox[1] > b[3] || w.bbox[3] < b[1]);
+    }).map(function(w) { return w.poly; });
+  }
+
+  function drawBands(group, label, bands) {
+    group.clearLayers();
+    bands.forEach(function(b) {
+      var st = window.isoStyleFor ? window.isoStyleFor(b.mins)
+                                  : {fillColor: ISO_COLORS[b.mins], color: '#1b1b1b', weight: 0.8, fillOpacity: 0.5};
+      st.className = 'ov-iso';
+      var layer = L.geoJSON({type: 'Feature', properties: {minutes: b.mins},
+                             geometry: {type: 'MultiPolygon', coordinates: b.coords}}, {style: st});
+      layer.bindTooltip(label + ': ' + b.mins + ' min', {sticky: true});
+      group.addLayer(layer);
+    });
+  }
+
+  function fetchContours(costing, lat, lon, times) {
+    var q = {locations: [{lat: lat, lon: lon}], costing: costing,
+             contours: times.map(function(t) { return {time: t}; }), polygons: true,
+             denoise: 0.5, generalize: 50};   // drop small islands; simplify edges (meters)
+    return fetch('https://valhalla1.openstreetmap.de/isochrone?json=' + encodeURIComponent(JSON.stringify(q)))
+      .then(function(r) { return r.json(); })
+      .then(function(d) {
+        if (d.error) throw new Error(d.error);
+        var byMin = {};
+        d.features.forEach(function(f) { byMin[Math.round(f.properties.contour)] = f.geometry; });
+        return byMin;
+      });
+  }
+
+  // Server limits: up to 4 contours per request, at most 1 request per second.
+  // Each cumulative area is smoothed, clipped to land, and forced to contain the shorter areas;
+  // each ring is then this area minus the previous one, so neighbors share exactly the same edge.
+  function computeMode(costing, lat, lon) {
+    var all = {};
+    var PC = window.polygonClipping;
+    return fetchContours(costing, lat, lon, [20, 30, 40, 50])
+      .then(function(a) { Object.assign(all, a); return wait(1100); })
+      .then(function() { return fetchContours(costing, lat, lon, [60]); })
+      .then(function(c) {
+        Object.assign(all, c);
+        var bands = [], prev = null;
+        CUSTOM_BANDS.forEach(function(mins) {
+          var g = all[mins];
+          if (!g) return;
+          var area = smoothMulti(asMulti(g));
+          if (PC) {
+            // polygon-clipping can fail on some shapes: drop the water clip, then the ring cut-out, before giving up
+            var raw = area, ring;
+            try {
+              var water = waterNear(bboxOf(area));
+              if (water.length) area = PC.difference(area, water);
+              if (prev) area = PC.union(area, prev);
+              ring = prev ? PC.difference(area, prev) : area;
+            } catch (e1) {
+              // retry on coordinates rounded to ~1 m (fixes most precision failures), still clipping water
+              var r5 = function(m) { return m.map(function(poly) { return poly.map(function(ring) {
+                return ring.map(function(c) { return [Math.round(c[0] * 1e5) / 1e5, Math.round(c[1] * 1e5) / 1e5]; }); }); }); };
+              try {
+                area = r5(raw);
+                var w2 = waterNear(bboxOf(area));
+                if (w2.length) area = PC.difference(area, w2.map(function(w) { return r5([w])[0]; }));
+                if (prev) area = PC.union(area, r5(prev));
+                ring = prev ? PC.difference(area, r5(prev)) : area;
+              } catch (e2) {
+                try {   // without the water clip
+                  area = prev ? PC.union(r5(raw), r5(prev)) : r5(raw);
+                  ring = prev ? PC.difference(area, r5(prev)) : area;
+                } catch (e3) {   // last resort: draw only the new part's outline area, never stacked fills
+                  area = raw; ring = prev ? [] : raw;
+                }
+              }
+            }
+            bands.push({mins: mins, coords: ring});
+            prev = area;
+          } else {
+            bands.push({mins: mins, coords: area});   // library unavailable: smoothed, not clipped
+          }
+        });
+        return bands;
+      });
+  }
+
+  function setKeyBands(maxMin) {
+    document.querySelectorAll('#iso_legend .iso-row').forEach(function(r) {
+      var m = parseInt(r.getAttribute('data-min'), 10);
+      r.style.display = (maxMin && m > maxMin) ? 'none' : '';
+    });
+  }
+  function applyBands(res) {
+    drawBands(bikeGroup, 'Bike to work', res.bike);
+    drawBands(driveGroup, 'Drive to work', res.drive);
+    setKeyBands(60);
+  }
+  function restoreOriginal() {
+    bikeGroup.clearLayers(); original.bike.forEach(function(l) { bikeGroup.addLayer(l); });
+    driveGroup.clearLayers(); original.drive.forEach(function(l) { driveGroup.addLayer(l); });
+    setKeyBands(null);
+    if (window.restyleIsochrones) window.restyleIsochrones();
+  }
+
+  var runId = 0;   // a newer drop or address wins over an older calculation still in flight
+  function recompute(lat, lon) {
+    var my = ++runId;
+    btn.textContent = 'Calculating commute times...';
+    calculating(true);
+    var res = {lat: lat, lon: lon};
+    return computeMode('bicycle', lat, lon)
+      .then(function(b) { res.bike = b; return wait(1100); })
+      .then(function() { return computeMode('auto', lat, lon); })
+      .then(function(d) {
+        if (my !== runId) return;
+        res.drive = d;
+        applyBands(res);
+        try { localStorage.setItem(ISO_KEY, JSON.stringify(res)); } catch (e) {}
+        btn.textContent = 'Change work location';
+        calculating(false);
+      })
+      .catch(function(err) {
+        if (my !== runId) return;
+        btn.textContent = 'Change work location';
+        calculating(false);
+        restoreOriginal();
+        alert('Could not recalculate commute times (' + err.message + '). Showing times from 333 Dexter instead.');
+      });
+  }
+
+  var saved = null;
+  try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { saved = null; }
+  if (saved) {
+    btn.textContent = 'Change work location';
+    setMarker(saved.lat, saved.lon, saved.label || "Your work");
+    map.setView([saved.lat, saved.lon], 12);
+    var cached = null;
+    try { cached = JSON.parse(localStorage.getItem(ISO_KEY) || 'null'); } catch (e) { cached = null; }
+    if (cached && cached.lat === saved.lat && cached.lon === saved.lon && cached.bike && cached.drive) {
+      applyBands(cached);
+    } else {
+      recompute(saved.lat, saved.lon);
+    }
+  } else {
+    open();  // first visit: ask
+  }
+
+  btn.addEventListener('click', open);
+  document.getElementById('work-skip').addEventListener('click', close);
+  document.getElementById('work-reset').addEventListener('click', function() {
+    localStorage.removeItem(KEY);
+    localStorage.removeItem(ISO_KEY);
+    btn.textContent = 'Set work location';
+    setMarker(DEFAULT.lat, DEFAULT.lon, DEFAULT_LABEL);
+    restoreOriginal();
+    map.setView([DEFAULT.lat, DEFAULT.lon], 11);
+    close();
+  });
+  input.addEventListener('keydown', function(e) { if (e.key === 'Enter') save(); });
+  document.getElementById('work-save').addEventListener('click', save);
+
+  function save() {
+    var q = input.value.trim();
+    if (!q) { msg.textContent = 'Type an address first.'; return; }
+    msg.textContent = 'Finding address...';
+    var url = 'https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=' + encodeURIComponent(q);
+    fetch(url).then(function(r) { return r.json(); }).then(function(hits) {
+      if (!hits.length) { msg.textContent = 'Address not found. Try adding the city, e.g. "Seattle, WA".'; return; }
+      var lat = parseFloat(hits[0].lat), lon = parseFloat(hits[0].lon);
+      setMarker(lat, lon, "Your work");
+      map.setView([lat, lon], 12);
+      localStorage.setItem(KEY, JSON.stringify({lat: lat, lon: lon}));
+      close();
+      recompute(lat, lon);
+    }).catch(function() { msg.textContent = 'Could not reach the address service. Try again.'; });
+  }
+});
+"""
+
+
+def client_water_json():
+    """Compact water mask for the browser: water bodies over 0.2 km2, simplified to 40 m, 5-decimal coordinates.
+    Returned as a JSON list of polygons (each a list of [lon, lat] rings)."""
+    from pyproj import Transformer
+    from shapely.geometry import mapping, shape
+    from shapely.ops import transform, unary_union
+    to_utm = Transformer.from_crs(4326, 32610, always_xy=True).transform
+    to_wgs = Transformer.from_crs(32610, 4326, always_xy=True).transform
+    wfc = json.loads((DATA / "water_mask.geojson").read_text())
+    water = transform(to_utm, unary_union([shape(f["geometry"]) for f in wfc["features"]]))
+    parts = [g for g in getattr(water, "geoms", [water]) if g.area >= 200_000]
+    simple = transform(to_wgs, unary_union(parts).simplify(40))
+    polys = list(simple.geoms) if hasattr(simple, "geoms") else [simple]
+    out = []
+    for poly in polys:
+        rings = [poly.exterior] + list(poly.interiors)
+        out.append([[[round(x, 5), round(y, 5)] for x, y in r.coords] for r in rings])
+    return json.dumps(out, separators=(",", ":"))
+
+
+def add_work_prompt(m, marker_name, bike_name, drive_name):
+    """'Where do you work?' prompt. The address is saved only in this browser (localStorage).
+    It moves the work marker, recenters the map, and recomputes bike and drive rings (20-60 min)
+    with the public FOSSGIS Valhalla server (no key; max 60 minutes; about 1 request per second).
+    Results are cached in the browser. Reset restores the 333 Dexter rings (20-90 min)."""
+    m.get_root().html.add_child(folium.Element(WORK_HTML))
+    m.get_root().header.add_child(folium.Element(WORK_CSS))
+    js = (WORK_JS.replace("__MAP__", m.get_name()).replace("__MARKER__", marker_name)
+          .replace("__BIKE__", bike_name).replace("__DRIVE__", drive_name)
+          .replace("__ISO_COLORS__", json.dumps({str(k): v for k, v in ISO_COLORS.items()}))
+          .replace("__LAT__", repr(DEST[0])).replace("__LON__", repr(DEST[1]))
+          .replace("__WATER__", client_water_json()))
+    m.get_root().header.add_child(folium.Element(
+        '<script src="https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>'))
+    m.get_root().script.add_child(folium.Element(js))
+
+
+THEME_CSS = """
+<style>
+  :root {
+    --ui-font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", system-ui, "Segoe UI", Roboto, sans-serif;
+    --ui-ink: #14212f; --ui-muted: #5b6672; --ui-accent: #2b5c8a; --ui-line: #e3e7ec;
+    --ui-radius: 10px; --ui-shadow: 0 4px 16px rgba(20,33,47,.13), 0 1px 3px rgba(20,33,47,.10);
+  }
+  .leaflet-container, .leaflet-tooltip, .leaflet-control { font-family: var(--ui-font); }
+  input[type=checkbox], input[type=range] { accent-color: var(--ui-accent); }
+
+  /* Floating panels share one look */
+  .map-legend, .leaflet-control-layers-expanded, .opacity-ctl, .bm-switch, .leaflet-bar {
+    border: none !important; border-radius: var(--ui-radius) !important; box-shadow: var(--ui-shadow) !important; }
+  .leaflet-bar { overflow: hidden; }
+  .leaflet-bar a { color: var(--ui-ink); }
+  .map-legend { padding: 10px 12px; color: var(--ui-ink); background: rgba(255,255,255,.96); }
+  .iso-title .unit { font-weight: 400; color: var(--ui-muted); font-size: 11px; margin-left: 2px; }
+  .iso-row { font-size: 10.5px; color: var(--ui-muted); }
+  .legend-title, .iso-title { display: inline-block; border-bottom: none; font-weight: 650; font-size: 12.5px;
+    margin-bottom: 2px; cursor: help; }
+  .legend-note { color: var(--ui-muted); font-size: 11px; line-height: 1.35; }
+  .cls .sw, .swatch { border: none !important; }
+  .cls-row .cls:first-child .sw, .iso-rows .iso-row:first-child .swatch { border-radius: 4px 0 0 4px; }
+  .cls-row .cls:last-child .sw, .iso-rows .iso-row:last-child .swatch { border-radius: 0 4px 4px 0; }
+
+  /* Layer menu */
+  .leaflet-control-layers-expanded { padding: 8px 12px 10px 10px; background: rgba(255,255,255,.95);
+    -webkit-backdrop-filter: blur(8px); backdrop-filter: blur(8px); color: var(--ui-ink); font-size: 12.5px; }
+  .leaflet-control-layers-group-name { display: block; margin: 8px 0 2px; font-size: 10.5px; font-weight: 700;
+    letter-spacing: .08em; text-transform: uppercase; color: var(--ui-accent); }
+  .leaflet-control-layers-group:first-child .leaflet-control-layers-group-name { margin-top: 0; }
+  .leaflet-control-layers-overlays label { padding: 1px 0; }
+  .info-ico { color: #8a96a3; font-weight: 400; }
+
+  /* Buttons */
+  .work-btn { border-radius: 8px !important; padding: 7px 12px !important; box-shadow: var(--ui-shadow) !important; }
+  .bm-switch button { padding: 6px 12px; font-size: 12px; }
+  .bm-switch button + button { border-left: 1px solid var(--ui-line); }
+
+  /* Tooltips */
+  .leaflet-tooltip { border: none; border-radius: 8px; box-shadow: var(--ui-shadow); padding: 6px 9px;
+    color: var(--ui-ink); font-size: 12px; line-height: 1.4; }
+
+  /* Work dialog */
+  .work-modal { background: rgba(20,33,47,.35); -webkit-backdrop-filter: blur(2px); backdrop-filter: blur(2px); }
+  .work-card { border-radius: 14px; padding: 18px; box-shadow: 0 12px 40px rgba(20,33,47,.25); color: var(--ui-ink); }
+  .work-card b { font-size: 16px; }
+  .work-note { color: var(--ui-muted); line-height: 1.45; }
+  .work-card input { width: 100%; box-sizing: border-box; padding: 9px 11px; font: 14px var(--ui-font);
+    border: 1px solid #cfd6de; border-radius: 8px; outline: none; }
+  .work-card input:focus { border-color: var(--ui-accent); box-shadow: 0 0 0 3px rgba(43,92,138,.18); }
+  .work-actions button { border-radius: 8px; border: 1px solid #cfd6de; background: #fff; color: var(--ui-ink);
+    padding: 7px 12px; font: 13px var(--ui-font); }
+  .work-actions #work-save { background: var(--ui-accent); border-color: var(--ui-accent); color: #fff; font-weight: 600; }
+
+  /* Title */
+  .app-title { border-left: none !important; border-radius: 12px !important; padding: 9px 16px 10px !important;
+    box-shadow: var(--ui-shadow) !important; font-family: var(--ui-font) !important; text-align: center !important; }
+  .app-title-main { font-size: 17px !important; font-weight: 700; letter-spacing: -.015em; }
+  .app-title-sub { font-size: 12px !important; color: var(--ui-muted) !important; margin-top: 2px !important; }
+  @media (max-width: 640px) {
+    .app-title { border-radius: 0 !important; box-shadow: none !important; padding: 7px 10px !important; text-align: left !important; }
+    .app-title-main { font-size: 15px !important; }
+    .map-legend { box-shadow: none !important; border: 1px solid var(--ui-line) !important; }
+    .toggle-band { font-family: var(--ui-font); }
+    .tb-head { color: var(--ui-accent); text-transform: uppercase; letter-spacing: .06em; font-size: 9.5px; }
+  }
+</style>
+"""
+
+
+def shrink_coordinates(path):
+    """Round map coordinates to 5 decimals (about 1 m) in the embedded GeoJSON: smaller file, faster load."""
+    num = re.compile(r"(-?\d{1,3}\.\d{5})\d+")
+    lines = path.read_text().split("\n")
+    for i, line in enumerate(lines):
+        if "_add({" in line and line.lstrip().startswith("geo_json_"):
+            lines[i] = num.sub(r"\1", line)
+    path.write_text("\n".join(lines))
+
+
+def main(basemap="light", out=None):
     m = folium.Map(location=DEST, zoom_start=11, tiles=None)
-    folium.TileLayer(
-        tiles="https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}",
-        attr="Tiles © Esri — Esri, HERE, Garmin, USGS, NGA, EPA, NPS",
-        name="Street map",
-    ).add_to(m)
-    folium.Marker(DEST, tooltip=folium.Tooltip("Apple Office - 333 Dexter Ave N", permanent=True), icon=folium.Icon(color="black", icon="briefcase")).add_to(m)
+    base_layers = add_basemap(m, basemap)
+    m.get_root().html.add_child(folium.Element(hatch_svg(CIVIDIS_5 + VIRIDIS_5 + ORANGE_5)))
+    m.get_root().header.add_child(folium.Element("<style>.labels-ref { pointer-events: none; }</style>"))
+    work_marker = folium.Marker(DEST, tooltip=folium.Tooltip("Apple Office - 333 Dexter Ave N", permanent=True), icon=folium.Icon(color="black", icon="briefcase"), draggable=True)
+    work_marker.add_to(m)
 
     choro = {}   # layer name -> (group, legend_id, legend_html)
     legends = []
@@ -166,24 +994,37 @@ def main():
     centers = bgs.to_crs(2926).geometry.centroid.to_crs(4326)
     bgs = bgs[[haversine_km(DEST, (c.y, c.x)) <= BG_RADIUS_KM for c in centers]].reset_index(drop=True)
     bg_geoms = {r["GEOID"]: r.geometry.__geo_interface__ for _, r in bgs.iterrows()}
+    # (layer name, ACS key, format, ramp, class method, top-code note)
+    #   quantile = breaks at the 20/40/60/80th percentiles of the 40 km block groups
+    #   fixed    = breaks at meaningful thresholds
     bg_specs = [
-        ("Median household income", "income", "${:,.0f}", ["#f7fcf5", "#a1d99b", "#238b45", "#00441b"]),
-        ("Renter share (%)", "renter_share", "{:.0f}%", ["#fff5eb", "#fdae6b", "#e6550d", "#7f2704"]),
-        ("Median home value", "home_value", "${:,.0f}", ["#ffffb2", "#fecc5c", "#fd8d3c", "#e31a1c"]),
-        ("Median gross rent", "rent", "${:,.0f}/mo", ["#f7fbff", "#9ecae1", "#4292c6", "#08306b"]),
+        ("Household income", "income", "${:,.0f}", VIRIDIS_5, "quantile", "kind_money",
+         "Census top-codes incomes above $250,000."),
+        ("Share of renters", "renter_share", "{:.0f}%", ORANGE_5, [20, 40, 60, 80], "kind_pct", ""),
+        ("Median home value", "home_value", "${:,.0f}", CIVIDIS_5, "quantile", "kind_money",
+         "Census top-codes home values above $2,000,000."),
+        ("Median rent", "rent", "${:,.0f}/mo", CIVIDIS_5, "quantile", "kind_money", ""),
     ]
-    for name, key, fmt, colors in bg_specs:
+    for name, key, fmt, colors, method, kind_tag, note in bg_specs:
+        kind = "pct" if kind_tag == "kind_pct" else "money"
         vals = {g: acs[g][key] for g in bg_geoms if g in acs and acs[g][key] is not None}
-        group, lo, hi = color_layer(name, vals, fmt, colors, bg_geoms, show=False)
-        choro[name] = (group, legend_html(f"legend_{len(choro)}", name, fmt, colors, lo, hi))
+        if method == "quantile":
+            breaks = [float(np.percentile(list(vals.values()), q)) for q in (20, 40, 60, 80)]
+        else:
+            breaks = [float(b) for b in method]
+        flags = {g: acs[g]["unreliable"][key] for g in vals}
+        group = classed_layer(name, vals, fmt, colors, breaks, bg_geoms, show=False, kind=kind,
+                              label_of=lambda g: acs[g]["name"], flags=flags, hatch=False)
+        full_note = note
+        choro[name] = (group, class_legend_html(f"legend_{len(choro)}", name, colors, breaks, kind, full_note))
 
     # ---- ZIP choropleths ----
     zrows = {r["zip"]: r for r in csv.DictReader(open(DATA / "zip_summary_radius.csv", newline=""))}
     zbounds = json.loads((DATA / "wa_zip_boundaries.geojson").read_text())["features"]
     zgeoms = {f["properties"]["ZCTA5CE10"]: f["geometry"] for f in zbounds if f["properties"]["ZCTA5CE10"] in zrows}
     zip_specs = [
-        ("ZIP: Typical home value", "zhvi_home_value_latest", "${:,.0f}", ["#ffffb2", "#fecc5c", "#fd8d3c", "#e31a1c"]),
-        ("ZIP: Typical rent", "zori_rent_latest", "${:,.0f}/mo", ["#f7fbff", "#9ecae1", "#4292c6", "#08306b"]),
+        ("Typical home value by ZIP", "zhvi_home_value_latest", "${:,.0f}", ["#ffffb2", "#fecc5c", "#fd8d3c", "#e31a1c"]),
+        ("Typical rent by ZIP", "zori_rent_latest", "${:,.0f}/mo", ["#f7fbff", "#9ecae1", "#4292c6", "#08306b"]),
     ]
     for name, col, fmt, colors in zip_specs:
         vals = {z: float(r[col]) for z, r in zrows.items() if r.get(col)}
@@ -198,41 +1039,151 @@ def main():
 
     # ---- Overlays ----
     rpz = gpd.read_file(DATA / "rpz.geojson").set_crs(2926, allow_override=True).to_crs(4326)
-    rpz_group = folium.FeatureGroup(name="Residential parking zones", show=False)
+    rpz_group = folium.FeatureGroup(name="Permit parking zones (RPZ)", show=False)
     folium.GeoJson(
         json.loads(rpz.to_json()),
-        style_function=lambda _: {"color": "#7b3294", "weight": 2, "fillColor": "#c2a5cf", "fillOpacity": 0.25},
+        style_function=lambda _: {"color": "#7b3294", "weight": 2, "fillColor": "#c2a5cf", "fillOpacity": 0.25, "className": "ov-rpz"},
         tooltip=folium.GeoJsonTooltip(fields=["NAME"], aliases=["Zone:"]),
     ).add_to(rpz_group)
     rpz_group.add_to(m)
 
+    park_group = folium.FeatureGroup(name=PARK_LAYER, show=False)
+    park_path = DATA / "parking_occupancy.geojson"
+    if park_path.exists():
+        park = json.loads(park_path.read_text())
+        for f in park["features"]:
+            f["properties"] = {"occ": f["properties"]["occ"], "tip": parking_tip(f["properties"])}
+        folium.GeoJson(
+            park,
+            style_function=lambda f: {"color": parking_color(f["properties"]["occ"]), "weight": 4, "opacity": 0.95,
+                                      "lineCap": "butt", "className": "ov-park"},
+            highlight_function=lambda _: {"weight": 7},
+            tooltip=folium.GeoJsonTooltip(fields=["tip"], labels=False),
+        ).add_to(park_group)
+    else:
+        print("note: data/parking_occupancy.geojson missing; run build_parking_occupancy.py")
+    park_group.add_to(m)
+
+    est_group = folium.FeatureGroup(name=EST_LAYER, show=False)
+    est_blocks = folium.FeatureGroup(name="Street parking pressure: blocks", show=False, control=False)
+    surf_meta = json.loads((ROOT / "output" / "parking_surface.json").read_text())
+    surf_png = base64.b64encode((ROOT / "output" / "parking_surface.png").read_bytes()).decode()
+    folium.raster_layers.ImageOverlay(
+        f"data:image/png;base64,{surf_png}", bounds=surf_meta["bounds"], opacity=1, interactive=False,
+        className="ov-surface", zindex=1).add_to(est_group)
+    est = gpd.read_file(DATA / "parking_photo_estimate.geojson")
+    est = est.dissolve(by="UNITDESC", aggfunc={"seg_spaces": "first", "vehicles": "first", "photos": "first",
+                                                "latest": "first", "offhours": "first", "block_ratio": "first"}).reset_index()
+    est["geometry"] = est.geometry.simplify(0.00002)
+    t = (est["block_ratio"].clip(upper=surf_meta["cap"]) / surf_meta["vmax"]).to_numpy()
+    est["color"] = ["#%02x%02x%02x" % tuple(int(round(c)) for c in rgb) for rgb in surface_ramp(t)]
+    est["tip"] = [estimate_tip(r) for r in est.to_dict("records")]
+    full = (est["block_ratio"] >= FULL_RATIO) & (est["photos"] >= FULL_PHOTOS) & (est["seg_spaces"] >= FULL_SPACES)
+    est.loc[full, "tip"] = "<b style='color:#c00018'>Usually full</b> · " + est.loc[full, "tip"]
+    folium.GeoJson(
+        json.loads(est.loc[full, ["tip", "geometry"]].to_json()),
+        style_function=lambda _: {"color": FULL_COLOR, "weight": 4, "opacity": 1, "lineCap": "round", "className": "ov-full"},
+        highlight_function=lambda _: {"weight": 8},
+        tooltip=folium.GeoJsonTooltip(fields=["tip"], labels=False),
+    ).add_to(est_group)
+    est = est[~full]
+    folium.GeoJson(
+        json.loads(est[["color", "tip", "geometry"]].to_json()),
+        style_function=lambda f: {"color": f["properties"]["color"], "weight": 4, "opacity": 1,
+                                  "lineCap": "round", "className": "ov-est"},
+        highlight_function=lambda _: {"weight": 7},
+        tooltip=folium.GeoJsonTooltip(fields=["tip"], labels=False),
+    ).add_to(est_blocks)
+    est_group.add_to(m)
+    est_blocks.add_to(m)
+
     iso_groups = {}
-    for label, fname in [("Bike isochrones", "isochrones_bike.geojson"), ("Drive isochrones", "isochrones_drive.geojson")]:
+    for label, fname in [("Bike to work", "isochrones_bike.geojson"), ("Drive to work", "isochrones_drive.geojson")]:
         fc = json.loads((ROOT / "output" / fname).read_text())
-        grp = folium.FeatureGroup(name=label, show=(label == "Drive isochrones"))  # only drive on by default
+        grp = folium.FeatureGroup(name=label, show=(label == "Drive to work"))  # only drive on by default
         for feat in sorted(fc["features"], key=lambda f: -f["properties"]["minutes"]):
             mins = feat["properties"]["minutes"]
             folium.GeoJson(
                 feat,
-                style_function=lambda _, c=ISO_COLORS[mins]: {"fillColor": c, "color": c, "weight": 1, "fillOpacity": 0.55},
+                style_function=lambda _, c=ISO_COLORS[mins]: {"fillColor": c, "color": "#1b1b1b", "weight": 0.8, "fillOpacity": 0.5, "className": "ov-iso"},
                 tooltip=f"{label}: {mins} min",
             ).add_to(grp)
         grp.add_to(m)
         iso_groups[label] = grp
 
-    # Group the menu into three buckets. Each layer is listed once.
+    # ---- Phone toggle band (above the map; hidden on desktop) ----
+    band_columns = [
+        ("Commute", [("Bike to work", "Bike"), ("Drive to work", "Drive")]),
+        ("Renting", [("Share of renters", "Share"), ("Median rent", "Rent"),
+                    ("Typical rent by ZIP", "ZIP")]),
+        ("Parking", [(EST_LAYER, "Pressure"), ("Permit parking zones (RPZ)", "Permits"), (PARK_LAYER, "Full")]),
+        ("Buying", [("Median home value", "Value"), ("Household income", "Income"),
+                        ("Typical home value by ZIP", "ZIP")]),
+    ]
+    band_object = {**{k: v[0] for k, v in choro.items()}, "Permit parking zones (RPZ)": rpz_group, PARK_LAYER: park_group, EST_LAYER: est_group,
+                   "Bike to work": iso_groups["Bike to work"], "Drive to work": iso_groups["Drive to work"]}
+    cols_html = ""
+    for heading, items in band_columns:
+        rows = "".join(
+            f'<label class="tb-item"><input type="checkbox" data-layer="{band_object[name].get_name()}">'
+            f'<span>{html.escape(short)}</span></label>'
+            for name, short in items)
+        width_class = "tb-col-narrow" if heading == "Commute" else "tb-col-wide"
+        cols_html += f'<div class="tb-col {width_class}"><div class="tb-head">{heading}</div><div class="tb-items">{rows}</div></div>'
+    m.get_root().html.add_child(folium.Element(f'<div id="toggle-band" class="toggle-band">{cols_html}</div>'))
+
+    add_work_prompt(m, work_marker.get_name(), iso_groups["Bike to work"].get_name(),
+                    iso_groups["Drive to work"].get_name())
+    add_satellite_switch(m, base_layers, iso_groups["Bike to work"].get_name(),
+                         iso_groups["Drive to work"].get_name())
+
+    # Group the menu into four buckets. Each layer is listed once.
     bucket_members = {
-        "Commute": [iso_groups["Bike isochrones"], iso_groups["Drive isochrones"]],
-        "Renter": [choro["Renter share (%)"][0], choro["Median gross rent"][0],
-                   choro["ZIP: Typical rent"][0], rpz_group],
-        "Home owner": [choro["Median home value"][0], choro["Median household income"][0],
-                       choro["ZIP: Typical home value"][0]],
+        "Commute": [iso_groups["Bike to work"], iso_groups["Drive to work"]],
+        "Renting": [choro["Share of renters"][0], choro["Median rent"][0],
+                   choro["Typical rent by ZIP"][0]],
+        "Parking": [est_group, rpz_group, park_group],
+        "Buying": [choro["Median home value"][0], choro["Household income"][0],
+                       choro["Typical home value by ZIP"][0]],
     }
     folium.plugins.GroupedLayerControl(groups=bucket_members, collapsed=False, exclusive_groups=False).add_to(m)
 
     for leg in legends:
         m.get_root().html.add_child(folium.Element(leg))
     m.get_root().html.add_child(folium.Element(iso_key_html()))
+    m.get_root().html.add_child(folium.Element(parking_legend_html()))
+    m.get_root().html.add_child(folium.Element(estimate_legend_html(surf_meta, int(full.sum()))))
+    # Block lines only at street level, and only while the parking-pressure layer is on
+    m.get_root().html.add_child(folium.Element(f"""<script>
+    window.addEventListener('load', function() {{
+      var map = {m.get_name()}, surf = {est_group.get_name()}, blocks = {est_blocks.get_name()};
+      function sync() {{
+        var street = map.getZoom() >= {EST_ZOOM}, want = map.hasLayer(surf) && street;
+        // At street level the surface steps back so the block lines and street names read clearly
+        surf.eachLayer(function(l) {{ if (l.setOpacity) l.setOpacity(street ? 0.35 : 1); }});
+        if (want && !map.hasLayer(blocks)) map.addLayer(blocks);
+        if (!want && map.hasLayer(blocks)) map.removeLayer(blocks);
+      }}
+      map.on('zoomend', sync);
+      map.on('overlayadd overlayremove', sync);
+      surf.on('add remove', function() {{ setTimeout(sync, 0); }});
+      sync();
+    }});
+    </script>"""))
+    m.get_root().html.add_child(folium.Element(f"""<script>
+    window.addEventListener('load', function() {{
+      var map = {m.get_name()}, lyr = {est_group.get_name()}, leg = document.getElementById('est_legend');
+      function sync() {{ leg.style.display = map.hasLayer(lyr) ? 'block' : 'none'; }}
+      map.on('layeradd layerremove', sync); sync();
+    }});
+    </script>"""))
+    m.get_root().html.add_child(folium.Element(f"""<script>
+    window.addEventListener('load', function() {{
+      var map = {m.get_name()}, lyr = {park_group.get_name()}, leg = document.getElementById('park_legend');
+      function sync() {{ leg.style.display = map.hasLayer(lyr) ? 'block' : 'none'; }}
+      map.on('layeradd layerremove', sync); sync();
+    }});
+    </script>"""))
 
     # ---- Only one color layer at a time; legend follows the active layer ----
     js_names = {i: g.get_name() for i, (name, (g, _)) in enumerate(choro.items())}
@@ -247,7 +1198,7 @@ def main():
       var layerInfo = {json.dumps(LAYER_INFO)};
       function labelText(l) {{
         var c = l.cloneNode(true);
-        c.querySelectorAll('.lyr-info').forEach(function(n) {{ n.remove(); }});
+        c.querySelectorAll('.lyr-info, .info-ico').forEach(function(n) {{ n.remove(); }});
         return c.textContent.trim();
       }}
       document.querySelectorAll('.leaflet-control-layers label').forEach(function(l) {{
@@ -270,6 +1221,17 @@ def main():
         }}
         nameSpan.classList.add('lyr-name');
         l.style.position = 'relative';
+        // Visible info icon: works on touch screens, where there is no hover.
+        var ico = document.createElement('span');
+        ico.className = 'info-ico';
+        ico.textContent = 'ⓘ';
+        ico.addEventListener('click', function(e) {{
+          e.preventDefault(); e.stopPropagation();   // don't tick the layer
+          var wasOpen = nameSpan.classList.contains('open');
+          document.querySelectorAll('.lyr-name.open').forEach(function(n) {{ n.classList.remove('open'); }});
+          if (!wasOpen) nameSpan.classList.add('open');
+        }});
+        nameSpan.appendChild(ico);
         var pop = document.createElement('span');
         pop.className = 'lyr-info';
         pop.innerHTML = layerInfo[t].replace(' Source: ', '<br><b>Source:</b> ');
@@ -291,6 +1253,29 @@ def main():
       for (var k in modes) {{
         if (map.hasLayer(window[modes[k]])) showLegendFor(k);
       }}
+
+      var isoTitle = document.querySelector('#iso_legend .iso-title');
+      if (isoTitle) isoTitle.addEventListener('click', function() {{
+        document.getElementById('iso_legend').classList.toggle('open');
+      }});
+      document.addEventListener('click', function(e) {{
+        if (!e.target.closest || !e.target.closest('.lyr-name')) {{
+          document.querySelectorAll('.lyr-name.open').forEach(function(n) {{ n.classList.remove('open'); }});
+        }}
+      }});
+      // Double-clicks on the layer menu and legends should not reach the map (which would zoom or recenter)
+      document.querySelectorAll('.leaflet-control-container, .map-legend').forEach(function(el) {{
+        el.addEventListener('dblclick', function(e) {{ e.stopPropagation(); }});
+      }});
+      // When a color layer is turned off, hide its legend
+      map.on('layerremove', function(e) {{
+        for (var mode in modes) {{
+          if (e.layer === window[modes[mode]]) {{
+            var el = document.getElementById(legendIds[mode]);
+            if (el) el.style.display = 'none';
+          }}
+        }}
+      }});
       map.on('layeradd', function(e) {{
         for (var mode in modes) {{
           var other = window[modes[mode]];
@@ -308,22 +1293,181 @@ def main():
     }});
     """
     m.get_root().script.add_child(folium.Element(exclusive_js))
+    band_js = """
+    window.addEventListener('load', function() {
+      var map = __MAP__;
+      var boxes = Array.prototype.slice.call(document.querySelectorAll('#toggle-band input[type=checkbox]'));
+      boxes.forEach(function(b) {
+        b.addEventListener('change', function() {
+          var lyr = window[b.dataset.layer];
+          if (b.checked) map.addLayer(lyr); else map.removeLayer(lyr);
+        });
+      });
+      function sync() {
+        boxes.forEach(function(b) { b.checked = map.hasLayer(window[b.dataset.layer]); });
+      }
+      map.on('layeradd layerremove', sync);
+      sync();
+    });
+    """.replace("__MAP__", m.get_name())
+    m.get_root().script.add_child(folium.Element(band_js))
+
+    # Commute Times key: visible only while Bike or Drive is on (desktop and phone)
+    key_js = """
+    window.addEventListener('load', function() {
+      var map = __MAP__;
+      var commuteLayers = [window.__BIKE__, window.__DRIVE__];
+      var key = document.getElementById('iso_legend');
+      function syncKey() {
+        var on = commuteLayers.some(function(l) { return map.hasLayer(l); });
+        if (key) key.style.display = on ? 'block' : 'none';
+      }
+      map.on('layeradd layerremove', syncKey);
+      syncKey();
+    });
+    """.replace("__MAP__", m.get_name()).replace("__BIKE__", iso_groups["Bike to work"].get_name()).replace("__DRIVE__", iso_groups["Drive to work"].get_name())
+    m.get_root().script.add_child(folium.Element(key_js))
+
+    # Bike and Drive are one-at-a-time: turning one on turns the other off (and unticks its box)
+    commute_js = """
+    window.addEventListener('load', function() {
+      var map = __MAP__;
+      var pair = [[window.__BIKE__, 'Bike to work'], [window.__DRIVE__, 'Drive to work']];
+      function nameOf(label) {
+        var c = label.cloneNode(true);
+        c.querySelectorAll('.lyr-info, .info-ico').forEach(function(n) { n.remove(); });
+        return c.textContent.trim();
+      }
+      function untick(name) {
+        document.querySelectorAll('.leaflet-control-layers-overlays label').forEach(function(l) {
+          if (nameOf(l) === name) { var box = l.querySelector('input'); if (box) box.checked = false; }
+        });
+      }
+      map.on('layeradd', function(e) {
+        pair.forEach(function(p, i) {
+          if (e.layer === p[0]) {
+            var other = pair[1 - i];
+            if (map.hasLayer(other[0])) { map.removeLayer(other[0]); untick(other[1]); }
+          }
+        });
+      });
+    });
+    """.replace("__MAP__", m.get_name()).replace("__BIKE__", iso_groups["Bike to work"].get_name()).replace("__DRIVE__", iso_groups["Drive to work"].get_name())
+    m.get_root().script.add_child(folium.Element(commute_js))
+
+
+
     m.get_root().header.add_child(folium.Element("""
+    <meta name="viewport" content="width=device-width, initial-scale=1">
     <style>
+      /* Legends: desktop = bottom-left (values) and bottom-right (commute key) */
+      .map-legend { position: fixed; z-index: 9999; background: #fff; padding: 10px 12px; border-radius: 6px;
+        box-shadow: 0 0 6px rgba(0,0,0,.3); font: 12px var(--ui-font); width: 240px; box-sizing: border-box; }
+      .color-legend { display: none; left: 50px; bottom: 30px; }
+      .legend-title { border-bottom: 1px dotted #888; }
+      .grad { width: 100%; height: 12px; margin: 6px 0 2px; }
+      .grad-labels { display: flex; justify-content: space-between; }
+      .legend-note { color: #666; margin-top: 4px; }
+      .cls-row { display: flex; margin-top: 6px; }
+      .cls { flex: 1 1 0; min-width: 0; text-align: center; }
+      .cls .sw { height: 12px; border: 1px solid #555; }
+      .cls .lbl { font-size: 9px; line-height: 1.2; margin-top: 2px; color: #222; }
+      .iso-key { right: 20px; bottom: 30px; width: 290px; }
+      .park-legend { display: none; left: 50px; bottom: 140px; }
+      .est-legend { display: none; left: 300px; bottom: 170px; }
+      .cov-row { display: flex; align-items: center; gap: 6px; margin-top: 4px; }
+      .cov-row .ln { width: 22px; height: 4px; flex: none; }
+      .iso-rows { display: flex; }
+      .iso-row { flex: 1 1 0; min-width: 0; display: flex; flex-direction: column; align-items: stretch; text-align: center; font-size: 10px; color: #222; }
+      .swatch { display: block; width: 100%; height: 12px; margin: 0; border: none; }
+
+      /* Layer info popups */
+      .info-ico { display: inline-block; margin-left: 4px; color: #2b5c8a; font-weight: bold; }
       .lyr-info {
         display: none; position: absolute; right: 100%; top: 0; margin-right: 14px; z-index: 10000;
         width: 280px; background: #fff; border: 1px solid #999; border-radius: 4px;
         padding: 8px 10px; box-shadow: 0 2px 8px rgba(0,0,0,.25);
-        font: 12px/1.4 Arial, sans-serif; color: #222; white-space: normal;
+        font: 12px/1.4 var(--ui-font); color: #222; white-space: normal;
       }
       .lyr-name { display: inline-block; margin-left: 6px; transform-origin: left center; transition: transform .12s ease; }
       .lyr-name:hover { transform: scale(1.08); }
-      .lyr-name:hover ~ .lyr-info { display: block; }
+      .lyr-name:hover ~ .lyr-info, .lyr-name.open ~ .lyr-info { display: block; }
+
+      /* Phone toggle band: hidden everywhere by default; shown only on small screens (see below) */
+      .toggle-band { display: none; }
+
+      /* Phones and small tablets: map on top, legends in a panel below it (nothing floats over the map) */
+      @media (max-width: 640px) {
+        .leaflet-control-layers { display: none !important; }
+        .toggle-band { display: grid; grid-template-columns: 0.6fr 1fr 1fr 1fr; order: 0; background: #fff;
+          border-bottom: 1px solid #ccc; font: 12px var(--ui-font); }
+        .tb-col { padding: 3px 4px; border-right: 1px solid #e0e0e0; }
+        .tb-col:last-child { border-right: none; }
+        .tb-items { display: block; }
+        .tb-col-wide .tb-items { display: flex; flex-wrap: wrap; }
+        .tb-col-wide .tb-item { width: 50%; box-sizing: border-box; padding-right: 4px; }
+        .tb-head { font-weight: bold; font-size: 10px; color: #2b5c8a; text-align: center; margin-bottom: 1px; line-height: 1.2; }
+        .tb-item { display: flex; align-items: center; gap: 3px; min-height: 18px; font-size: 10px; line-height: 1.1; color: #222; }
+        .tb-item input { width: 13px; height: 13px; margin: 0; flex: 0 0 auto; }
+        .folium-map { order: 1; }
+        .map-legend { order: 2; }
+        html, body { height: 100% !important; margin: 0; }
+        .folium-map { flex: 1 1 auto; height: auto !important; min-height: 45vh; }
+        /* Put the map first and the legends/commute key below it on phones */
+        body { display: flex !important; flex-direction: column; }
+        .folium-map { order: 0; }
+        .map-legend { order: 1; }
+        .map-legend { position: static !important; width: auto; margin: 8px; box-shadow: none; border: 1px solid #ddd; }
+        .color-legend { display: none; }
+        .iso-key { margin-top: 0; }
+        /* One continuous band: colors meet edge to edge, with the minute labels directly below */
+        .iso-rows { display: flex; gap: 0; }
+        .iso-row { flex: 1 1 0; margin: 0; display: flex; flex-direction: column; align-items: stretch;
+          text-align: center; font-size: 9px; line-height: 1.2; color: #333; min-width: 0; }
+        .iso-row .swatch { display: block; width: 100%; height: 14px; margin: 0; border: none; }
+        .leaflet-control-layers-list { max-height: 60vh; overflow-y: auto; }
+        .lyr-info { right: auto; left: 0; top: 100%; margin: 4px 0 0 0; width: min(260px, 75vw); }
+      }
     </style>
     """))
 
+    # ---- Title: browser tab + header (floating on desktop, slim bar on phones) ----
+    m.get_root().header.add_child(folium.Element("<title>Seattle Housing, Parking &amp; Commute</title>"))
+    m.get_root().html.add_child(folium.Element(
+        '<div class="app-title">'
+        '<div class="app-title-main">Seattle Housing, Parking &amp; Commute</div>'
+        '<div class="app-title-sub">Rent, street parking and time to work, block by block</div>'
+        '</div>'))
+    m.get_root().header.add_child(folium.Element("""
+    <style>
+      /* Map title: kicker / title / subtitle hierarchy on a translucent panel, accent bar in the UI blue */
+      .app-title { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); z-index: 1000;
+        max-width: min(460px, 56vw); padding: 8px 14px 9px 12px; pointer-events: none;
+        background: rgba(255,255,255,.86); -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px);
+        border-left: 3px solid #2b5c8a; border-radius: 4px; box-shadow: 0 2px 10px rgba(20,33,47,.18);
+        font-family: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; text-align: left; }
+      .app-kicker { font-size: 10px; font-weight: 700; letter-spacing: .14em; text-transform: uppercase; color: #2b5c8a; }
+      .app-title-main { font-size: 18px; font-weight: 700; letter-spacing: -.01em; line-height: 1.15; color: #14212f; margin-top: 1px; }
+      .app-title-sub { font-size: 11.5px; line-height: 1.35; color: #4a5562; margin-top: 3px; }
+      @media (max-width: 640px) {
+        .app-title { position: static; transform: none; order: -1; max-width: none; border-radius: 0; box-shadow: none;
+          -webkit-backdrop-filter: none; backdrop-filter: none; background: #fff;
+          border-left: none; border-bottom: 1px solid #dde2e8; padding: 6px 10px;
+          display: flex; align-items: baseline; gap: 6px; }
+        .app-kicker { font-size: 9px; }
+        .app-kicker::after { content: "\\00b7"; margin-left: 6px; color: #9aa4ae; letter-spacing: 0; }
+        .app-title-main { font-size: 14px; margin-top: 0; }
+        .app-title-sub { display: none; }
+      }
+    </style>
+    """))
+
+    # ---- Theme: one font, soft rounded panels, consistent accent (added last so it wins) ----
+    m.get_root().header.add_child(folium.Element(THEME_CSS))
+
     OUT.parent.mkdir(exist_ok=True)
-    m.save(str(OUT))
+    m.save(str(out or OUT))
+    shrink_coordinates(Path(out or OUT))
     print(f"Saved {OUT}: {len(bg_geoms)} block groups, {len(zgeoms)} ZIPs, {len(choro)} color layers")
 
 

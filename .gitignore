@@ -2,6 +2,7 @@
 .ors_key
 .census_key
 .traveltime_keys
+.mapillary_key
 
 # local environment
 .venv/
@@ -11,3 +12,4 @@ __pycache__/
 data/
 output/*.geojson
 output/
+ux/

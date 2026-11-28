@@ -21,7 +21,13 @@ from pathlib import Path
 
 import folium
 import requests
+import shapely
+from pyproj import Transformer
 from shapely.geometry import mapping, shape
+from shapely.ops import transform, unary_union
+
+TO_UTM = Transformer.from_crs(4326, 32610, always_xy=True).transform
+TO_WGS = Transformer.from_crs(32610, 4326, always_xy=True).transform
 
 ORS_URL = "https://api.openrouteservice.org/v2/isochrones/{profile}"
 DESTINATION = {"name": "Apple Office - 333 Dexter Ave N", "lat": 47.6219275, "lon": -122.3434557}
@@ -29,20 +35,69 @@ MINUTES = [20, 30, 40, 50, 60, 70, 80, 90]
 PROFILES = {"bike": "cycling-regular", "drive": "driving-car"}
 OUT_DIR = Path(__file__).parent / "output"
 
-COLORS = {20: "#1a9850", 30: "#91cf60", 40: "#fee08b", 50: "#fc8d59", 60: "#d73027",
-          70: "#9970ab", 80: "#5e3c99", 90: "#2d004b"}
+COLORS = {20: "#08306b", 30: "#08519c", 40: "#2171b5", 50: "#4292c6", 60: "#6baed6", 70: "#9ecae1", 80: "#c6dbef", 90: "#deebf7"}
+
+
+# Cleanup settings (meters, in UTM zone 10N)
+SMOOTH_M = 120      # round off grid stair-steps: grow then shrink each band by this much
+SLIVER_M = 60       # remove strips narrower than about 2x this
+MIN_PIECE_M2 = 20_000  # drop leftover crumbs smaller than this
+WATER_MASK = Path(__file__).parent / "data" / "water_mask.geojson"
+
+
+def _to_utm(geom):
+    return transform(TO_UTM, geom)
+
+
+def _to_wgs(geom):
+    return transform(TO_WGS, geom)
+
+
+def _drop_crumbs(geom):
+    """Keep only polygon pieces larger than MIN_PIECE_M2."""
+    if geom.is_empty:
+        return geom
+    parts = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    keep = [g for g in parts if g.area >= MIN_PIECE_M2]
+    return unary_union(keep) if keep else geom.__class__()
+
+
+def _polys_only(geom):
+    """Valid polygon parts only (drops degenerate lines/points that clipping can leave behind)."""
+    geom = shapely.make_valid(geom)
+    parts = list(geom.geoms) if hasattr(geom, "geoms") else [geom]
+    polys = [g for g in parts if g.geom_type in ("Polygon", "MultiPolygon") and g.area > 0]
+    return unary_union(polys) if polys else shapely.Polygon()
 
 
 def band_rings(fc: dict) -> dict:
-    """ORS returns nested areas (the 60-min area contains the 50-min area, and so on).
-    Cut each band so it covers only its own ring: this band minus everything inside shorter bands."""
+    """ORS returns nested areas (the 60-min area contains the 50-min area, and so on), built on a grid.
+    Clean the cumulative areas first, then cut rings from them, so neighboring rings share exactly
+    the same edge (no gaps, no overlaps, no doubled outlines):
+      1. Smooth each cumulative area (close, then open) to round off grid stair-steps and spikes.
+      2. Clip to land with the Census water mask (Puget Sound, Lake Washington, Lake Union, ...).
+      3. Drop tiny crumbs and simplify.
+      4. Force nesting: each area includes all shorter ones.
+      5. Ring = this area minus the previous area."""
+    water = None
+    if WATER_MASK.exists():
+        wfc = json.loads(WATER_MASK.read_text())
+        water = _to_utm(unary_union([shape(f["geometry"]) for f in wfc["features"]]))
     feats = sorted(fc["features"], key=lambda f: f["properties"]["minutes"])
-    out, covered = [], None
+    out, prev = [], None
     for f in feats:
-        outer = shape(f["geometry"])
-        ring = outer if covered is None else outer.difference(covered)
-        covered = outer if covered is None else covered.union(outer)
-        out.append({**f, "geometry": mapping(ring)})
+        area = _to_utm(shape(f["geometry"])).buffer(0)
+        area = area.buffer(SMOOTH_M).buffer(-SMOOTH_M)           # close: fill notches
+        area = area.buffer(-SMOOTH_M / 2).buffer(SMOOTH_M / 2)   # open: round off spikes and slivers
+        if water is not None:
+            area = area.difference(water)
+        area = _drop_crumbs(area).simplify(15).buffer(0)
+        if prev is not None:
+            area = area.union(prev)                              # nesting: never smaller than shorter bands
+        ring = area if prev is None else area.difference(prev)   # shares prev's exact edge
+        ring = _polys_only(ring)
+        prev = area
+        out.append({**f, "geometry": mapping(_polys_only(_to_wgs(ring)))})
     return {"type": "FeatureCollection", "features": out}
 
 

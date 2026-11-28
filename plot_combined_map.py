@@ -578,8 +578,12 @@ window.addEventListener('load', function() {
   map.addControl(new WorkControl());
   var btn = document.getElementById('work-open');
   var calcBanner = L.DomUtil.create('div', 'calc-banner', map.getContainer());
-  calcBanner.innerHTML = '<span class="calc-spin"></span><span>Calculating commute times<small> · about 5 seconds</small></span>';
-  function calculating(on) { calcBanner.classList.toggle('on', on); }
+  var CALC_TEXT = {snap: 'Snapping to nearest road…', calc: 'Calculating commute times<small> · about 5 seconds</small>'};
+  // calculating('snap' | 'calc' | false): one status, centered on the map
+  function calculating(step) {
+    if (step) calcBanner.innerHTML = '<span class="calc-spin"></span><span>' + CALC_TEXT[step] + '</span>';
+    calcBanner.classList.toggle('on', !!step);
+  }
 
   // Larger work pin (dark, briefcase), draggable: drop it anywhere and the commute rings recalculate
   marker.setIcon(L.divIcon({
@@ -630,7 +634,7 @@ window.addEventListener('load', function() {
   }
   marker.on('dragstart', function() { marker.closeTooltip(); });
   marker.on('dragend', function() {
-    calculating(true);
+    calculating('snap');
     var snapped;
     snapToRoad(marker.getLatLng())
       .then(function(ll) { snapped = ll; marker.setLatLng(ll); return addressAt(ll); })
@@ -785,7 +789,7 @@ window.addEventListener('load', function() {
   var runId = 0;   // a newer drop or address wins over an older calculation still in flight
   function recompute(lat, lon) {
     var my = ++runId;
-    calculating(true);
+    calculating('calc');
     var res = {lat: lat, lon: lon};
     return computeMode('bicycle', lat, lon)
       .then(function(b) { res.bike = b; return wait(1100); })

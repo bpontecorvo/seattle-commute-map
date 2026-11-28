@@ -816,7 +816,7 @@ window.addEventListener('load', function() {
   if (saved) {
     btn.textContent = 'Change work location';
     setMarker(saved.lat, saved.lon, saved.label || "Your work");
-    map.setView([saved.lat, saved.lon], 12);
+    map.setView([saved.lat, saved.lon], 10);
     var cached = null;
     try { cached = JSON.parse(localStorage.getItem(ISO_KEY) || 'null'); } catch (e) { cached = null; }
     if (cached && cached.lat === saved.lat && cached.lon === saved.lon && cached.bike && cached.drive) {
@@ -836,7 +836,7 @@ window.addEventListener('load', function() {
     btn.textContent = 'Set work location';
     setMarker(DEFAULT.lat, DEFAULT.lon, DEFAULT_LABEL);
     restoreOriginal();
-    map.setView([DEFAULT.lat, DEFAULT.lon], 11);
+    map.setView([DEFAULT.lat, DEFAULT.lon], 9);
     close();
   });
   input.addEventListener('keydown', function(e) { if (e.key === 'Enter') save(); });
@@ -851,7 +851,7 @@ window.addEventListener('load', function() {
       if (!hits.length) { msg.textContent = 'Address not found. Try adding the city, e.g. "Seattle, WA".'; return; }
       var lat = parseFloat(hits[0].lat), lon = parseFloat(hits[0].lon);
       setMarker(lat, lon, "Your work");
-      map.setView([lat, lon], 12);
+      map.setView([lat, lon], 10);
       localStorage.setItem(KEY, JSON.stringify({lat: lat, lon: lon}));
       close();
       recompute(lat, lon);
@@ -980,7 +980,7 @@ def shrink_coordinates(path):
 
 
 def main(basemap="light", out=None):
-    m = folium.Map(location=DEST, zoom_start=11, tiles=None)
+    m = folium.Map(location=DEST, zoom_start=9, tiles=None)
     base_layers = add_basemap(m, basemap)
     m.get_root().html.add_child(folium.Element(hatch_svg(CIVIDIS_5 + VIRIDIS_5 + ORANGE_5)))
     m.get_root().header.add_child(folium.Element("<style>.labels-ref { pointer-events: none; }</style>"))

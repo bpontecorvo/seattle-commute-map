@@ -12,6 +12,7 @@ Writes: data/parking_photo_estimate.geojson (one line per blockface)
 """
 import base64
 import json
+import threading
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -36,14 +37,19 @@ SPOTS = {"19th Ave NW at NW 70th St": (47.6797, -122.3826), "Ballard Ave NW": (4
 def detections(image_id):
     path = CACHE / f"{image_id}.json"
     if path.exists():
-        return json.loads(path.read_text())
+        try:
+            return json.loads(path.read_text())
+        except ValueError:
+            pass                      # half-written by another thread: fetch again
     for _ in range(3):
         try:
             r = requests.get(f"https://graph.mapillary.com/{image_id}/detections", timeout=90,
                              headers={"Authorization": f"OAuth {TOKEN}"}, params={"fields": "value,geometry"})
             if r.ok:
                 data = [d for d in r.json().get("data", []) if d["value"] in VEHICLES]
-                path.write_text(json.dumps(data))
+                tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps(data))
+                tmp.replace(path)     # atomic: readers never see a partial file
                 return data
         except requests.RequestException:
             pass

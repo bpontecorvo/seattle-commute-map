@@ -69,7 +69,7 @@ LAYER_INFO = {
     "Typical rent by ZIP": f"Typical monthly rent in each ZIP code (Zillow Observed Rent Index, all rentals). Source: {ZILLOW}.",
     "Permit parking zones (RPZ)": "Seattle Residential Parking Zone (RPZ) areas, where street parking is limited to permit holders. Source: City of Seattle Department of Transportation, Restricted Parking Zones dataset (City of Seattle ArcGIS open data).",
     PARK_LAYER: "How full on-street parking typically is on each side of each block: parked cars divided by legal spaces, averaged over the study hours (about 8 am to 10 pm). Green = easy to find a spot, red = usually full; over 100% means cars parked in unmarked or illegal space. Covers only the neighborhoods SDOT studied, mostly paid-parking areas, and the newest counts are from 2019. Typical values, not live. Source: City of Seattle SDOT Annual Parking Study (2014–2019) and SDOT Blockface layer (City of Seattle open data).",
-    EST_LAYER: "How hard street parking tends to be, as a smooth neighborhood-scale surface. Measure: cars seen in Mapillary street photos per legal space (SDOT Blockface), using Mapillary's automatic car detection, up to 3 photos per block, mostly daytime photos from 2019 to 2025. Background: each block takes the median of photographed blocks within 200 m (one block's photos are too noisy alone), blended into a continuous surface over about 100 m. Faded = few photographed blocks nearby; blank = no photographed block within 200 m, or water. Red streets = usually full: at least 1 car seen per 2 legal spaces in the median of 2 or more photos on different days, on blocks with 8+ legal spaces (about as packed as a street photo can show). Darker = more cars per space compared with the rest of Seattle; it is a relative measure, not a count of open spaces, and not live. Zoom in to street level to see each block's own numbers. Source: Mapillary images and detections (CC BY-SA); City of Seattle SDOT Blockface.",
+    EST_LAYER: "How hard street parking tends to be, as a smooth neighborhood-scale surface. Measure: cars seen in Mapillary street photos per legal space (SDOT Blockface), using Mapillary's automatic car detection, up to 3 photos per block, mostly daytime photos from 2019 to 2025. Background: each block takes the median of photographed blocks within 200 m (one block's photos are too noisy alone), blended into a continuous surface over about 100 m. Faded = few photographed blocks nearby; blank = no photographed block within 200 m, or water. Red streets = usually full: at least 1 car seen per 2 legal spaces in the median of 2 or more photos on different days, on blocks with 8+ legal spaces (about as packed as a street photo can show). Darker = more cars per space compared with the rest of the area; it is a relative measure, not a count of open spaces, and not live. Zoom in to street level to see each block's own numbers. Outside Seattle (Shoreline and Kenmore to Burien and Renton, east to Bellevue, Kirkland and Redmond) there is no count of legal spaces, so they are estimated from OpenStreetMap street length, calibrated on Seattle's counted blocks; suburban main roads are left out unless OpenStreetMap tags them with parking. Suburban values are rougher. Source: Mapillary images and detections (CC BY-SA); City of Seattle SDOT Blockface; OpenStreetMap.",
     "Bike to work": "How long it takes to bike to the work pin. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
     "Drive to work": "How long it takes to drive to the work pin, without traffic. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
 }
@@ -99,7 +99,10 @@ def legend_html(legend_id, name, fmt, colors, lo, hi):
 
 def nice_street(desc):
     """SDOT 'NW 70TH ST BETWEEN 17TH AVE NW AND 18TH AVE NW' -> 'NW 70th St between 17th Ave NW and 18th Ave NW'."""
-    t = str(desc or "").title().replace(" Between ", " between ").replace(" And ", " and ")
+    desc = str(desc or "")
+    if "(OSM block" in desc:                    # suburbs: 'NE 8th St, Bellevue (OSM block 123-45)'
+        return desc.split(" (OSM block")[0]
+    t = desc.title().replace(" Between ", " between ").replace(" And ", " and ")
     t = re.sub(r"\b(\d+)(St|Nd|Rd|Th)\b", lambda m: m.group(1) + m.group(2).lower(), t)
     return re.sub(r"\b(Nw|Ne|Sw|Se|N|S|E|W)\b", lambda m: m.group(1).upper(), t)
 
@@ -141,9 +144,11 @@ def estimate_tip(p):
     """Street-level hover: this block's own evidence, in plain numbers."""
     street = html.escape(nice_street(p.get("UNITDESC")))
     n = int(p.get("photos") or 0)
+    est = bool(p.get("estimated"))
+    spaces = f"about {p['seg_spaces']} spaces (estimated from street length)" if est else f"{p['seg_spaces']} legal spaces"
     return (f"<b>{street}</b><br>"
-            f"{p['vehicles']:.0f} cars seen (median of {n} photo{'s' if n != 1 else ''}) · {p['seg_spaces']} legal spaces<br>"
-            f"= {p['block_ratio']:.2f} cars per legal space<br>"
+            f"{p['vehicles']:.0f} cars seen (median of {n} photo{'s' if n != 1 else ''}) · {spaces}<br>"
+            f"= {p['block_ratio']:.2f} cars per {'space' if est else 'legal space'}<br>"
             f"<span style='color:#5b6672'>Latest photo {p.get('latest')} · {p.get('offhours', 0)} of {n} evening/early-morning</span>")
 
 
@@ -156,7 +161,7 @@ def estimate_legend_html(meta, n_full):
       <div class="cov-row"><span class="ln" style="background:{FULL_COLOR};height:4px;"></span>Usually full ({n_full:,} blocks): packed in 2+ photos</div>
       <div class="grad" style="background:linear-gradient(to right, {grad});"></div>
       <div class="grad-labels"><span>Easier</span><span>Harder</span></div>
-      <div class="legend-note">Background: cars seen per legal space nearby (0 to {meta['vmax']:.2f}+), compared with the rest of Seattle.
+      <div class="legend-note">Background: cars seen per space nearby (0 to {meta['vmax']:.2f}+), compared with the rest of the area. Seattle plus close-in suburbs (suburban spaces estimated).
         Faded = few photos nearby. Mostly daytime; not live. Zoom in for each block.</div>
     </div>
     """

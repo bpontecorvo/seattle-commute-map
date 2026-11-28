@@ -1,5 +1,6 @@
 """
-Photo-based street parking estimate for all of Seattle (city limits, where SDOT has legal-space counts).
+Photo-based street parking estimate for Seattle (SDOT legal-space counts) and the close-in suburbs
+(spaces estimated from street length by build_suburb_spaces.py).
 Same method as detect_parking.py (Ballard), but photos are fetched per street segment instead of
 downloading every photo in the area.
 
@@ -17,6 +18,7 @@ Resumable: every API answer is cached under data/. Writes data/parking_photo_est
 import hashlib
 import io
 import json
+import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -52,7 +54,10 @@ def segment_photos(item):
     key, (x0, y0, x1, y1) = item
     path = SEG_CACHE / f"{hashlib.md5(key.encode()).hexdigest()}.json"
     if path.exists():
-        return key, json.loads(path.read_text())
+        try:
+            return key, json.loads(path.read_text())
+        except ValueError:
+            pass
     for _ in range(3):
         try:
             r = requests.get("https://graph.mapillary.com/images", timeout=90, headers=HEAD, params={
@@ -62,7 +67,9 @@ def segment_photos(item):
                 data = [{"id": d["id"], "t": d["captured_at"], "seq": d.get("sequence"),
                          "lon": d["geometry"]["coordinates"][0], "lat": d["geometry"]["coordinates"][1]}
                         for d in r.json().get("data", [])]
-                path.write_text(json.dumps(data))
+                tmp = path.with_suffix(f".{threading.get_ident()}.tmp")
+                tmp.write_text(json.dumps(data))
+                tmp.replace(path)
                 return key, data
         except requests.RequestException:
             pass
@@ -92,6 +99,11 @@ def thumb_brightness(ids, cache):
 def main():
     SEG_CACHE.mkdir(exist_ok=True)
     bf = gpd.read_file(DATA / "legal_spaces.geojson").to_crs(32610)
+    bf["estimated"] = False
+    sub = DATA / "suburb_spaces.geojson"     # close-in suburbs, spaces estimated (build_suburb_spaces.py)
+    if sub.exists():
+        bf = gpd.GeoDataFrame(pd.concat([bf, gpd.read_file(sub).to_crs(32610)], ignore_index=True), crs=32610)
+        bf["estimated"] = bf["estimated"].fillna(False).astype(bool)
     bf["busy_street"] = bf["PARKING_CATEGORY"].isin(["Paid Parking", "Time Limited Parking"])
     segs = bf.dissolve(by="UNITDESC", aggfunc={"PARKING_SPACES": "sum", "busy_street": "max"}).reset_index()
     segs = segs[segs["PARKING_SPACES"] > 0].reset_index(drop=True)
@@ -141,7 +153,7 @@ def main():
 
     # 3. Pick photos
     cand = cand.merge(segs[["UNITDESC", "busy_street"]], on="UNITDESC")
-    sunday = (cand["time"].dt.dayofweek == 6) & cand["time"].dt.hour.between(7, 15) & cand["busy_street"]
+    sunday = (cand["time"].dt.day_of_week == 6) & cand["time"].dt.hour.between(7, 15) & cand["busy_street"]
     cand = cand[~sunday]
     cand["offhours"] = (cand["time"].dt.hour < 7) | (cand["time"].dt.hour >= 17)
     cand["recent"] = cand["time"].dt.year >= 2023
@@ -178,7 +190,7 @@ def main():
         near = segs[segs.distance(spot) < 300]
         log(f"{name}: {len(near)} segments, median ratio {near['ratio'].median():.2f}, {near['level'].value_counts().to_dict()}")
 
-    out = bf[["UNITDESC", "SIDE", "PARKING_CATEGORY", "PARKING_SPACES", "geometry"]].merge(
+    out = bf[["UNITDESC", "SIDE", "PARKING_CATEGORY", "PARKING_SPACES", "estimated", "geometry"]].merge(
         segs[["UNITDESC", "PARKING_SPACES", "vehicles", "photos", "latest", "offhours", "block_ratio", "ratio", "neighbors", "level"]]
         .rename(columns={"PARKING_SPACES": "seg_spaces"}),
         on="UNITDESC")

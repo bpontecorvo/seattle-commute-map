@@ -24,6 +24,7 @@ import branca.colormap as cm
 import folium
 import folium.plugins
 import geopandas as gpd
+import numpy as np
 
 from build_parking_surface import ramp as surface_ramp
 
@@ -71,7 +72,7 @@ LAYER_INFO = {
     PARK_LAYER: "How full on-street parking typically is on each side of each block: parked cars divided by legal spaces, averaged over the study hours (about 8 am to 10 pm). Green = easy to find a spot, red = usually full; over 100% means cars parked in unmarked or illegal space. Covers only the neighborhoods SDOT studied, mostly paid-parking areas, and the newest counts are from 2019. Typical values, not live. Source: City of Seattle SDOT Annual Parking Study (2014–2019) and SDOT Blockface layer (City of Seattle open data).",
     EST_LAYER: "How hard street parking tends to be, as a smooth neighborhood-scale surface. Measure: cars seen in Mapillary street photos per legal space (SDOT Blockface), using Mapillary's automatic car detection, up to 3 photos per block, mostly daytime photos from 2019 to 2025. Background: each block takes the median of photographed blocks within 200 m (one block's photos are too noisy alone), blended into a continuous surface over about 100 m. Faded = few photographed blocks nearby; blank = no photographed block within 200 m, or water. Red streets = usually full: at least 1 car seen per 2 legal spaces in the median of 2 or more photos on different days, on blocks with 8+ legal spaces (about as packed as a street photo can show). Darker = more cars per space compared with the rest of the area; it is a relative measure, not a count of open spaces, and not live. Zoom in to street level to see each block's own numbers. Outside Seattle (Shoreline and Kenmore to Burien and Renton, east to Bellevue, Kirkland and Redmond) there is no count of legal spaces, so they are estimated from OpenStreetMap street length, calibrated on Seattle's counted blocks; suburban main roads are left out unless OpenStreetMap tags them with parking. Suburban values are rougher. Source: Mapillary images and detections (CC BY-SA); City of Seattle SDOT Blockface; OpenStreetMap.",
     "Bike to work": "How long it takes to bike to the work pin. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
-    "Drive to work": "How long it takes to drive between home and the work pin. Use the Drive traffic slider for typical weekday traffic by hour (default pin only): TomTom historic traffic, driving away from work, so it matches the evening commute best; None = empty roads. Without the slider, or with a moved pin, times have no traffic. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
+    "Drive to work": "How long it takes to drive between home and the work pin. The Drive traffic slider sets the time of day: mornings show driving to work, arriving by that hour; afternoons and evenings show driving home, leaving work then (typical weekday traffic, TomTom historic data); None = empty roads. Default pin (333 Dexter Ave N): 20–90 min, empty roads from OpenRouteService. Drag the pin or use Set work location to move it: the moved pin's empty-road times are calculated in your browser with the public Valhalla server (up to 60 min), and its traffic times are approximate: slowed by as much as traffic slows trips from 333 Dexter at that hour. Both use OpenStreetMap roads.",
 }
 
 def iso_band_text(mins, prev):
@@ -574,6 +575,8 @@ window.addEventListener('load', function() {
   var KEY = "workLocation";
   var ISO_KEY = "workIsochrones_v2";   // v2: smoothed, clipped rings (older saved copies are ignored)
   var CUSTOM_BANDS = [20, 30, 40, 50, 60];   // the public routing server caps isochrones at 60 minutes
+  // Drive from a moved pin: empty-road areas every 5 minutes, so traffic can be approximated by picking a shorter one
+  var DRIVE_STEP = 5, DRIVE_TIMES = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
   try { localStorage.removeItem('workIsochrones'); } catch (e) {}
   var original = {bike: bikeGroup.getLayers().slice(), drive: driveGroup.getLayers().slice()};
   var modal = document.getElementById('work-modal');
@@ -592,7 +595,7 @@ window.addEventListener('load', function() {
   map.addControl(new WorkControl());
   var btn = document.getElementById('work-open');
   var calcBanner = L.DomUtil.create('div', 'calc-banner', map.getContainer());
-  var CALC_TEXT = {snap: 'Snapping to nearest road…', calc: 'Calculating commute times<small> · about 5 seconds</small>'};
+  var CALC_TEXT = {snap: 'Snapping to nearest road…', calc: 'Calculating commute times<small> · about 10 seconds</small>'};
   // calculating('snap' | 'calc' | false): one status, centered on the map
   function calculating(step) {
     if (step) calcBanner.innerHTML = '<span class="calc-spin"></span><span>' + CALC_TEXT[step] + '</span>';
@@ -732,16 +735,19 @@ window.addEventListener('load', function() {
   // Server limits: up to 4 contours per request, at most 1 request per second.
   // Each cumulative area is smoothed, clipped to land, and forced to contain the shorter areas;
   // each ring is then this area minus the previous one, so neighbors share exactly the same edge.
-  function computeMode(costing, lat, lon) {
+  function computeMode(costing, lat, lon, times) {
     var all = {};
     var PC = window.polygonClipping;
-    return fetchContours(costing, lat, lon, [20, 30, 40, 50])
-      .then(function(a) { Object.assign(all, a); return wait(1100); })
-      .then(function() { return fetchContours(costing, lat, lon, [60]); })
-      .then(function(c) {
-        Object.assign(all, c);
+    var chain = Promise.resolve();
+    for (var i = 0; i < times.length; i += 4) (function(chunk, first) {
+      chain = chain.then(function() { return first ? null : wait(1100); })
+        .then(function() { return fetchContours(costing, lat, lon, chunk); })
+        .then(function(c) { Object.assign(all, c); });
+    })(times.slice(i, i + 4), i === 0);
+    return chain
+      .then(function() {
         var bands = [], prev = null;
-        CUSTOM_BANDS.forEach(function(mins) {
+        times.forEach(function(mins) {
           var g = all[mins];
           if (!g) return;
           var area = smoothMulti(asMulti(g));
@@ -772,10 +778,10 @@ window.addEventListener('load', function() {
                 }
               }
             }
-            bands.push({mins: mins, coords: ring});
+            bands.push({mins: mins, coords: ring, area: area});
             prev = area;
           } else {
-            bands.push({mins: mins, coords: area});   // library unavailable: smoothed, not clipped
+            bands.push({mins: mins, coords: area, area: area});   // library unavailable: smoothed, not clipped
           }
         });
         return bands;
@@ -788,16 +794,40 @@ window.addEventListener('load', function() {
       r.style.display = (maxMin && m > maxMin) ? 'none' : '';
     });
   }
+  // Rings from a moved pin's cumulative areas. picks: [{mins: minutes shown, t: empty-road minutes}], t rising.
+  // Each ring is its area minus the previous pick's area.
+  function ringsFrom(bands, picks) {
+    var PC = window.polygonClipping, byT = {}, out = [], prev = null;
+    bands.forEach(function(b) { byT[b.mins] = b; });
+    picks.forEach(function(p) {
+      var b = byT[p.t];
+      if (!b) return;
+      var ring = b.coords;
+      if (prev && PC && prev.mins !== b.mins - DRIVE_STEP) {
+        try { ring = PC.difference(b.area, prev.area); } catch (e) { ring = b.coords; }
+      } else if (!prev && PC) {
+        ring = b.area;
+      }
+      out.push({mins: p.mins, coords: ring});
+      prev = b;
+    });
+    return out;
+  }
+  function freeRings(res) {
+    return ringsFrom(res.drive, CUSTOM_BANDS.map(function(m) { return {mins: m, t: m}; }));
+  }
+  var customRes = null, approxCache = {};
   function applyBands(res) {
+    customRes = res; approxCache = {};
     drawBands(bikeGroup, 'Bike to work', res.bike);
-    drawBands(driveGroup, 'Drive to work', res.drive);
-    setKeyBands(60);
+    if (!TRAFFIC) { drawBands(driveGroup, 'Drive to work', freeRings(res)); setKeyBands(60); }
     trafficSync(false);
   }
   function restoreOriginal() {
     bikeGroup.clearLayers(); original.bike.forEach(function(l) { bikeGroup.addLayer(l); });
     driveGroup.clearLayers(); original.drive.forEach(function(l) { driveGroup.addLayer(l); });
     setKeyBands(null);
+    customRes = null; approxCache = {};
     if (window.restyleIsochrones) window.restyleIsochrones();
     trafficSync(true);
   }
@@ -855,11 +885,33 @@ window.addEventListener('load', function() {
   function showTraffic() {
     var box = tCtl.getContainer(), i = +tRange.value, st = tStops[i];
     var val = document.getElementById('t-val'), note = document.getElementById('t-note');
-    box.classList.toggle('off', !atDefault);
-    tRange.disabled = !atDefault;
-    if (!atDefault) {
-      val.textContent = 'No traffic';
-      note.textContent = 'Traffic times are only for the default pin (333 Dexter).';
+    var approx = !atDefault;
+    if (approx && !(customRes && TRAFFIC.equiv)) {     // moved pin still calculating
+      box.classList.add('off'); tRange.disabled = true;
+      val.textContent = 'No traffic'; note.textContent = 'Calculating for the new pin…';
+      return;
+    }
+    box.classList.remove('off'); tRange.disabled = false;
+    if (approx) {
+      val.textContent = st.none ? 'No traffic' : (st.dir === 'to' ? 'To work, arriving ' : 'Home, leaving ') + fmtHour(st.h) + ' (approx.)';
+      note.textContent = st.none ? 'Empty roads, like 3 am.' :
+        'Approximate: this pin’s empty-road times, slowed as much as traffic slows trips from 333 Dexter at this hour.';
+      if (!approxCache[i]) {
+        var picks = [], lastT = 0;
+        if (st.none) picks = CUSTOM_BANDS.map(function(m) { return {mins: m, t: m}; });
+        else TRAFFIC.minutes.forEach(function(m) {
+          var e = TRAFFIC.equiv[st.dir][String(st.h)][String(m)];
+          var t = Math.max(DRIVE_TIMES[0], Math.round(e / DRIVE_STEP) * DRIVE_STEP);
+          if (e > DRIVE_TIMES[DRIVE_TIMES.length - 1] + DRIVE_STEP / 2 || t <= lastT) return;
+          picks.push({mins: m, t: t}); lastT = t;
+        });
+        approxCache[i] = ringsFrom(customRes.drive, picks);
+      }
+      var rings = approxCache[i];
+      drawBands(driveGroup, st.none ? 'Drive, no traffic' :
+        (st.dir === 'to' ? 'Drive to work, arriving by ' : 'Drive home, leaving work at ') + fmtHour(st.h) + ' (approximate)', rings);
+      setKeyBands(rings.length ? rings[rings.length - 1].mins : 60);
+      if (window.restyleIsochrones) window.restyleIsochrones();
       return;
     }
     var label = st.none ? 'Drive, no traffic' :
@@ -881,14 +933,13 @@ window.addEventListener('load', function() {
     var my = ++runId;
     calculating('calc');
     var res = {lat: lat, lon: lon};
-    return computeMode('bicycle', lat, lon)
+    return computeMode('bicycle', lat, lon, CUSTOM_BANDS)
       .then(function(b) { res.bike = b; return wait(1100); })
-      .then(function() { return computeMode('auto', lat, lon); })
+      .then(function() { return computeMode('auto', lat, lon, DRIVE_TIMES); })
       .then(function(d) {
         if (my !== runId) return;
         res.drive = d;
         applyBands(res);
-        try { localStorage.setItem(ISO_KEY, JSON.stringify(res)); } catch (e) {}
         btn.textContent = 'Change work location';
         calculating(false);
       })
@@ -905,6 +956,16 @@ window.addEventListener('load', function() {
   // Moved pins last only for this visit.
   try { localStorage.removeItem(KEY); localStorage.removeItem(ISO_KEY); } catch (e) {}
   trafficSync(true);
+  var DRIVE_EXTENT = L.latLngBounds([]);   // the whole 90-minute empty-road drive area
+  original.drive.forEach(function(l) { if (l.getBounds) DRIVE_EXTENT.extend(l.getBounds()); });
+  function fitDrive() {      // quarter-step zoom so the whole area fills the screen
+    if (!DRIVE_EXTENT.isValid()) return;
+    var snap = map.options.zoomSnap;
+    map.options.zoomSnap = 0.25;
+    map.fitBounds(DRIVE_EXTENT, {padding: [8, 8], animate: false});
+    map.options.zoomSnap = snap;
+  }
+  fitDrive();
 
   btn.addEventListener('click', open);
   document.getElementById('work-skip').addEventListener('click', close);
@@ -914,7 +975,7 @@ window.addEventListener('load', function() {
     btn.textContent = 'Set work location';
     setMarker(DEFAULT.lat, DEFAULT.lon, DEFAULT_LABEL);
     restoreOriginal();
-    map.setView([DEFAULT.lat, DEFAULT.lon], 9);
+    fitDrive();
     close();
   });
   input.addEventListener('keydown', function(e) { if (e.key === 'Enter') save(); });
@@ -939,6 +1000,28 @@ window.addEventListener('load', function() {
 """
 
 
+def traffic_equiv(t):
+    """For a moved pin (no traffic data of its own): for each slider hour and ring m, the empty-road minutes
+    whose area from 333 Dexter matches the m-minute traffic area there. The browser then draws the
+    moved pin's empty-road ring for those minutes as its approximate m-minute traffic ring."""
+    from shapely.geometry import shape
+    from shapely.ops import unary_union
+
+    def cum(feats):
+        g = gpd.GeoSeries([shape(f["geometry"]).buffer(0) for f in feats], crs=4326).to_crs(32610)
+        mins = [f["minutes"] for f in feats]
+        return {m: unary_union([g.iloc[i] for i, mm in enumerate(mins) if mm <= m]).area
+                for m in sorted(set(mins))}
+
+    free = cum(t["home"][str(t["baseline"])])
+    ft = np.array(sorted(free), float)
+    fa = np.array([free[k] for k in sorted(free)])
+    def equiv(a):        # below the smallest ring, area grows about with time squared
+        return ft[0] * np.sqrt(a / fa[0]) if a < fa[0] else float(np.interp(a, fa, ft))
+    return {d: {h: {str(m): round(min(m, equiv(a)), 1) for m, a in cum(feats).items()}
+                for h, feats in t[d].items()} for d in ("to", "home") if d in t}
+
+
 def traffic_json():
     """Drive rings by time of day for the default pin (build_traffic_isochrones.py), or 'null'."""
     path = ROOT / "output" / "traffic_isochrones.json"
@@ -947,6 +1030,7 @@ def traffic_json():
     t = json.loads(path.read_text())
     if "to" in t:        # mornings are shown as driving TO work: drop the unused morning drives home
         t["home"] = {h: v for h, v in t["home"].items() if int(h) >= 12 or int(h) == t["baseline"]}
+    t["equiv"] = traffic_equiv(t)
     return json.dumps(json.loads(json.dumps(t), parse_float=lambda x: round(float(x), 4)), separators=(",", ":"))
 
 

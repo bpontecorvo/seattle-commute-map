@@ -509,7 +509,7 @@ WORK_HTML = """
 <div id="work-modal" class="work-modal" style="display:none;">
   <div class="work-card">
     <b>Where do you work?</b>
-    <p class="work-note">Type an address, or close this and drag the pin on the map. Bike and drive times recalculate (up to 60 minutes). Saved only in this browser.</p>
+    <p class="work-note">Type an address, or close this and drag the pin on the map. Bike and drive times recalculate (up to 60 minutes). The map always opens at 333 Dexter.</p>
     <input id="work-input" type="text" placeholder="e.g. 400 Broad St, Seattle" autocomplete="off">
     <div id="work-msg" class="work-msg"></div>
     <div class="work-actions">
@@ -538,12 +538,13 @@ WORK_CSS = """
   .work-note { font-size: 12px; color: #444; margin: 6px 0 8px; }
   #work-input { width: 100%; padding: 8px; box-sizing: border-box; font-size: 14px; }
   .work-msg { font-size: 12px; color: #a00; min-height: 16px; margin-top: 4px; }
-  .traffic-ctl { background: rgba(255,255,255,.95); border-radius: 10px; padding: 8px 10px; width: 150px;
+  .traffic-ctl { background: rgba(255,255,255,.95); border-radius: 10px; padding: 8px 10px; width: 210px;
     font: 12px var(--ui-font); box-shadow: var(--ui-shadow, 0 1px 4px rgba(0,0,0,.3)); }
   .traffic-ctl .t-title { font-weight: 600; font-size: 11px; color: #333; }
   .traffic-ctl .t-val { font-weight: 700; font-size: 13px; color: #08306b; margin: 2px 0 4px; }
   .traffic-ctl input { width: 100%; margin: 0; accent-color: #2b5c8a; }
-  .traffic-ctl .t-ends { display: flex; justify-content: space-between; font-size: 10px; color: #666; }
+  .traffic-ctl .t-ticks { position: relative; height: 13px; margin: 1px 7px 0; font-size: 10px; color: #555; }
+  .traffic-ctl .t-ticks span { position: absolute; transform: translateX(-50%); white-space: nowrap; }
   .traffic-ctl .t-note { font-size: 10px; color: #666; margin-top: 4px; line-height: 1.3; }
   .traffic-ctl.off .t-val, .traffic-ctl.off input { opacity: .45; }
   .calc-banner { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 1200;
@@ -806,19 +807,30 @@ window.addEventListener('load', function() {
   var atDefault = true;
   function trafficSync(isDefault) { atDefault = isDefault; if (TRAFFIC) showTraffic(); }
   if (TRAFFIC) {
-    var tDir = TRAFFIC.directions[0];
-    var tHours = Object.keys(TRAFFIC[tDir]).map(Number)
-      .filter(function(h) { return h !== TRAFFIC.baseline; }).sort(function(a, b) { return a - b; });
-    var tStops = [TRAFFIC.baseline].concat(tHours);     // first stop: no traffic
-    var TKEY = 'trafficStop';
+    // One timeline: mornings = driving TO work (arriving by that hour), afternoons/evenings = driving home
+    var tStops = [{dir: 'home', h: TRAFFIC.baseline, none: true}];
+    var hoursOf = function(d) { return TRAFFIC[d] ? Object.keys(TRAFFIC[d]).map(Number).sort(function(a, b) { return a - b; }) : []; };
+    var hasTo = !!TRAFFIC.to;
+    hoursOf('to').forEach(function(h) { tStops.push({dir: 'to', h: h}); });
+    hoursOf('home').forEach(function(h) {
+      if (h !== TRAFFIC.baseline && (!hasTo || h >= 12)) tStops.push({dir: 'home', h: h});
+    });
+    var TKEY = 'trafficStop_v2';
     var fmtHour = function(h) { return (h % 12 || 12) + (h < 12 ? ' am' : ' pm'); };
+    var shortHour = function(h) { return h === 12 ? 'noon' : (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
+    var ticks = tStops.map(function(st, i) {
+      if (st.none) return '<span style="left:0%;transform:none">none</span>';
+      if (st.h % 3 !== 0 || i === 1) return '';    // step 1 sits right next to 'none'
+      var pct = 100 * i / (tStops.length - 1);
+      return '<span style="left:' + pct + '%">' + shortHour(st.h) + '</span>';
+    }).join('');
     var TrafficControl = L.Control.extend({
       options: {position: 'topleft'},
       onAdd: function() {
         var d = L.DomUtil.create('div', 'traffic-ctl');
-        d.innerHTML = '<div class="t-title">Drive traffic</div><div class="t-val" id="t-val"></div>' +
+        d.innerHTML = '<div class="t-title">Drive time with traffic</div><div class="t-val" id="t-val"></div>' +
           '<input id="t-range" type="range" min="0" max="' + (tStops.length - 1) + '" step="1">' +
-          '<div class="t-ends"><span>None</span><span>' + fmtHour(tHours[tHours.length - 1]) + '</span></div><div class="t-note" id="t-note"></div>';
+          '<div class="t-ticks">' + ticks + '</div><div class="t-note" id="t-note"></div>';
         L.DomEvent.disableClickPropagation(d);
         L.DomEvent.disableScrollPropagation(d);
         return d;
@@ -829,7 +841,9 @@ window.addEventListener('load', function() {
     var tRange = document.getElementById('t-range');
     var saveStop = null;
     try { saveStop = localStorage.getItem(TKEY); } catch (e) {}
-    tRange.value = saveStop !== null ? saveStop : String(Math.max(0, tStops.indexOf(17)));
+    var startAt = 0;
+    tStops.forEach(function(st, i) { if (st.dir === (hasTo ? 'to' : 'home') && st.h === (hasTo ? 8 : 17)) startAt = i; });
+    tRange.value = saveStop !== null && +saveStop < tStops.length ? saveStop : String(startAt);
     tRange.addEventListener('input', function() {
       try { localStorage.setItem(TKEY, tRange.value); } catch (e) {}
       showTraffic();
@@ -839,7 +853,7 @@ window.addEventListener('load', function() {
     syncVisible();
   }
   function showTraffic() {
-    var box = tCtl.getContainer(), i = +tRange.value, h = tStops[i];
+    var box = tCtl.getContainer(), i = +tRange.value, st = tStops[i];
     var val = document.getElementById('t-val'), note = document.getElementById('t-note');
     box.classList.toggle('off', !atDefault);
     tRange.disabled = !atDefault;
@@ -848,18 +862,19 @@ window.addEventListener('load', function() {
       note.textContent = 'Traffic times are only for the default pin (333 Dexter).';
       return;
     }
-    var label = i === 0 ? 'Drive, no traffic' :
-      (tDir === 'home' ? 'Drive from work, leaving ' : 'Drive to work, arriving by ') + fmtHour(h);
-    val.textContent = i === 0 ? 'No traffic' : (tDir === 'home' ? 'Leaving work at ' : 'Arriving at work by ') + fmtHour(h);
-    note.textContent = i === 0 ? 'Empty roads, like 3 am.' :
-      tDir === 'home' ? 'Typical weekday traffic, driving away from work.' : 'Typical weekday traffic.';
-    drawBands(driveGroup, label, TRAFFIC[tDir][String(h)].map(function(f) {
+    var label = st.none ? 'Drive, no traffic' :
+      st.dir === 'to' ? 'Drive to work, arriving by ' + fmtHour(st.h) : 'Drive home, leaving work at ' + fmtHour(st.h);
+    val.textContent = st.none ? 'No traffic' : (st.dir === 'to' ? 'To work, arriving ' : 'Home, leaving ') + fmtHour(st.h);
+    note.textContent = st.none ? 'Empty roads, like 3 am.' :
+      'Typical weekday traffic. ' + (st.dir === 'to' ? 'Mornings: driving to work.' : 'Afternoons: driving home.');
+    drawBands(driveGroup, label, TRAFFIC[st.dir][String(st.h)].map(function(f) {
       var g = f.geometry;
       return {mins: f.minutes, coords: g.type === 'Polygon' ? [g.coordinates] : g.coordinates};
     }));
     setKeyBands(null);
     if (window.restyleIsochrones) window.restyleIsochrones();
   }
+
 
   var runId = 0;   // a newer drop or address wins over an older calculation still in flight
   function recompute(lat, lon) {
@@ -886,23 +901,10 @@ window.addEventListener('load', function() {
       });
   }
 
-  var saved = null;
-  try { saved = JSON.parse(localStorage.getItem(KEY) || 'null'); } catch (e) { saved = null; }
-  if (saved) {
-    btn.textContent = 'Change work location';
-    setMarker(saved.lat, saved.lon, saved.label || "Your work");
-    map.setView([saved.lat, saved.lon], 10);
-    var cached = null;
-    try { cached = JSON.parse(localStorage.getItem(ISO_KEY) || 'null'); } catch (e) { cached = null; }
-    if (cached && cached.lat === saved.lat && cached.lon === saved.lon && cached.bike && cached.drive) {
-      applyBands(cached);
-    } else {
-      recompute(saved.lat, saved.lon);
-    }
-  } else {
-    trafficSync(true);
-    open();  // first visit: ask
-  }
+  // Always start at the default pin (333 Dexter) with its precomputed rings; drag or Set work location to move it.
+  // Moved pins last only for this visit.
+  try { localStorage.removeItem(KEY); localStorage.removeItem(ISO_KEY); } catch (e) {}
+  trafficSync(true);
 
   btn.addEventListener('click', open);
   document.getElementById('work-skip').addEventListener('click', close);
@@ -940,7 +942,12 @@ window.addEventListener('load', function() {
 def traffic_json():
     """Drive rings by time of day for the default pin (build_traffic_isochrones.py), or 'null'."""
     path = ROOT / "output" / "traffic_isochrones.json"
-    return path.read_text() if path.exists() else "null"
+    if not path.exists():
+        return "null"
+    t = json.loads(path.read_text())
+    if "to" in t:        # mornings are shown as driving TO work: drop the unused morning drives home
+        t["home"] = {h: v for h, v in t["home"].items() if int(h) >= 12 or int(h) == t["baseline"]}
+    return json.dumps(json.loads(json.dumps(t), parse_float=lambda x: round(float(x), 4)), separators=(",", ":"))
 
 
 def client_water_json():

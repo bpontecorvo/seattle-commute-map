@@ -99,7 +99,121 @@ def tomtom_main(key):
                                   for f in rings["features"]]
         area = {f["properties"]["minutes"]: shape(f["geometry"]).area for f in feats}
         log(f"leave work {hour:02d}:00  30-min area {area[30] * 1e4:,.0f}, 60-min area {area[60] * 1e4:,.0f} (relative)")
+    tomtom_inbound(key, free, out)
     return out
+
+
+# ---- Morning: drive TO work, arriving by each hour (TomTom routing from a grid of starting points) ----
+ROUTE_URL = "https://api.tomtom.com/routing/1/calculateRoute/{lat},{lon}:{dlat},{dlon}/json"
+TO_HOURS = [6, 7, 8, 9, 10, 11]
+GRID = [(1000, 0, 12000), (2000, 12000, 35000), (4000, 35000, 1e9)]   # spacing, from, to (m from work)
+CELL_M = 250                                                          # raster for contouring
+
+
+def grid_points(free_all):
+    """Starting points on land inside the no-traffic 90-minute area, denser near work."""
+    import geopandas as gpd
+    import numpy as np
+    from shapely.geometry import Point
+    area = gpd.GeoSeries([free_all], crs=4326).to_crs(32610).iloc[0]
+    water = gpd.read_file(ROOT / "data" / "water_mask.geojson").to_crs(32610).union_all()
+    c = gpd.GeoSeries([Point(DESTINATION["lon"], DESTINATION["lat"])], crs=4326).to_crs(32610).iloc[0]
+    x0, y0, x1, y1 = area.bounds
+    pts = []
+    for sp, r0, r1 in GRID:
+        X, Y = np.meshgrid(np.arange(x0, x1, sp), np.arange(y0, y1, sp))
+        p = gpd.GeoSeries(gpd.points_from_xy(X.ravel(), Y.ravel()), crs=32610)
+        d = p.distance(c)
+        p = p[(d >= r0) & (d < r1)]
+        pts.append(p[p.within(area) & ~p.within(water)])
+    allp = gpd.GeoSeries(pd_concat(pts), crs=32610).to_crs(4326)
+    return [(round(g.y, 5), round(g.x, 5)) for g in allp]
+
+
+def pd_concat(parts):
+    import pandas as pd
+    return pd.concat(parts, ignore_index=True)
+
+
+def route_time(args):
+    """Seconds to drive from (lat, lon) to work, arriving at `hour` with historic traffic (cached)."""
+    (lat, lon), hour, key = args
+    path = TOMTOM_CACHE / "to" / f"{hour:02d}_{lat}_{lon}.json"
+    if path.exists():
+        return json.loads(path.read_text()).get("t")
+    for attempt in range(5):
+        try:
+            r = requests.get(ROUTE_URL.format(lat=lat, lon=lon, dlat=DESTINATION["lat"], dlon=DESTINATION["lon"]),
+                             timeout=60, params={"key": key, "travelMode": "car", "traffic": "true",
+                                                 "routeRepresentation": "summaryOnly",
+                                                 "arriveAt": f"{DAY}T{hour:02d}:00:00{TZ}"})
+        except requests.RequestException:
+            time.sleep(3)
+            continue
+        if r.status_code in (429, 503):
+            time.sleep(2 * (attempt + 1))
+            continue
+        t = r.json()["routes"][0]["summary"]["travelTimeInSeconds"] if r.ok else None   # 400: no road route
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps({"t": t, "status": r.status_code}))
+        return t
+    return None
+
+
+def contour_rings(pts, times, free):
+    """Time surface from the grid (inverse-distance weighting), contoured at each band, trimmed to the
+    no-traffic area for the same minutes (traffic never makes a place reachable sooner)."""
+    import numpy as np
+    import contourpy
+    from pyproj import Transformer
+    from shapely.geometry import Polygon
+    from shapely.ops import transform
+    to_utm = Transformer.from_crs(4326, 32610, always_xy=True).transform
+    to_wgs = Transformer.from_crs(32610, 4326, always_xy=True).transform
+    xy = np.array([to_utm(lon, lat) for lat, lon in pts])
+    t = np.array(times, float) / 60
+    x0, y0 = xy.min(0) - 3000
+    x1, y1 = xy.max(0) + 3000
+    gx, gy = np.arange(x0, x1, CELL_M), np.arange(y0, y1, CELL_M)
+    X, Y = np.meshgrid(gx, gy)
+    num, den = np.zeros(X.shape), np.zeros(X.shape)
+    for (px, py), tv in zip(xy, t):                 # IDW, power 2, nearby points only
+        d2 = (X - px) ** 2 + (Y - py) ** 2 + 250.0 ** 2
+        w = np.where(d2 < 9000.0 ** 2, 1 / d2, 0)
+        num += w * tv
+        den += w
+    Z = np.where(den > 0, num / np.maximum(den, 1e-30), 999)
+    gen = contourpy.contour_generator(gx, gy, Z, fill_type=contourpy.FillType.OuterOffset)
+    feats = []
+    for m in MINUTES:
+        polys, offsets = gen.filled(-1, m)
+        parts = []
+        for pts_, offs in zip(polys, offsets):
+            rings = [pts_[offs[i]:offs[i + 1]] for i in range(len(offs) - 1)]
+            parts.append(Polygon(rings[0], rings[1:]))
+        geom = transform(to_wgs, unary_union(parts).buffer(0)) if parts else Polygon()
+        feats.append({"type": "Feature", "properties": {"minutes": m},
+                      "geometry": mapping(geom.intersection(free[m]))})
+    return feats
+
+
+def tomtom_inbound(key, free, out):
+    from concurrent.futures import ThreadPoolExecutor
+    pts = grid_points(free[max(free)])
+    log(f"morning: {len(pts):,} starting points x {len(TO_HOURS)} hours = {len(pts) * len(TO_HOURS):,} routes")
+    out["to"] = {}
+    for hour in TO_HOURS:
+        with ThreadPoolExecutor(4) as ex:
+            times = list(ex.map(route_time, [(p, hour, key) for p in pts]))
+        ok = [(p, t) for p, t in zip(pts, times) if t is not None]
+        feats = contour_rings([p for p, _ in ok], [t for _, t in ok], free)
+        rings = band_rings({"type": "FeatureCollection", "features": feats})
+        out["to"][str(hour)] = [{"minutes": f["properties"]["minutes"],
+                                 "geometry": mapping(shape(f["geometry"]).simplify(0.0002))}
+                                for f in rings["features"]]
+        med = sorted(t for _, t in ok)[len(ok) // 2] / 60
+        log(f"arrive at work {hour:02d}:00  {len(ok):,} routes, median {med:.0f} min")
+    out["directions"] = ["to", "home"]
 
 
 def write(out):

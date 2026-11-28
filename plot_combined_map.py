@@ -336,7 +336,8 @@ ESRI_TILES = "https://server.arcgisonline.com/ArcGIS/rest/services/"
 ESRI_ATTR = "Tiles © Esri — Esri, HERE, Garmin, USGS, NGA, EPA, NPS"
 # Each basemap: list of (service path, is_label_layer, opacity). Label layers sit above the data (markerPane), click-through.
 BASEMAPS = {
-    "light": [("Canvas/World_Light_Gray_Base", False, 1.0), ("Canvas/World_Light_Gray_Reference", True, 1.0)],
+    # Place names come from our own label layer (add_place_labels): cities and neighborhoods only
+    "light": [("Canvas/World_Light_Gray_Base", False, 1.0)],
     "topo": [("World_Topo_Map", False, 1.0), ("Reference/World_Reference_Overlay", True, 1.0)],
     "relief": [("World_Topo_Map", False, 1.0), ("World_Shaded_Relief", False, 0.35),
                ("Reference/World_Reference_Overlay", True, 1.0)],
@@ -405,12 +406,12 @@ window.addEventListener('load', function() {
     mode = next;
     if (mode === 'sat') {
       mapLayers.forEach(function(l) { if (map.hasLayer(l)) map.removeLayer(l); });
-      sat.addTo(map); satLabels.addTo(map);
+      sat.addTo(map);
     } else {
       if (map.hasLayer(sat)) map.removeLayer(sat);
-      if (map.hasLayer(satLabels)) map.removeLayer(satLabels);
       mapLayers.forEach(function(l) { if (!map.hasLayer(l)) l.addTo(map); });
     }
+    map.getContainer().classList.toggle('sat-mode', mode === 'sat');
     buttons.map.classList.toggle('on', mode !== 'sat');
     buttons.sat.classList.toggle('on', mode === 'sat');
     window.restyleIsochrones();
@@ -504,6 +505,163 @@ def add_satellite_switch(m, base_layers, bike_name, drive_name):
           .replace("__ISO_SAT__", json.dumps({str(k): v for k, v in ISO_COLORS_SAT.items()})))
     m.get_root().script.add_child(folium.Element(js))
     m.get_root().header.add_child(folium.Element(SAT_SWITCH_CSS))
+
+
+PLACES_OSM = DATA / "places_osm" / "places.json"
+# Smallest zoom at which each kind of place is labeled (OpenStreetMap place tags)
+PLACE_ZOOM = {"big": 8, "city": 8, "town": 9.5, "village": 11, "suburb": 11, "quarter": 12.5, "neighbourhood": 13}
+PLACE_SKIP = ("Campus", "Greek Row")      # UW campus sections, not neighborhoods
+NMA = DATA / "neighborhoods"              # City of Seattle Neighborhood Map Atlas (districts and neighborhoods)
+TIGER_PLACES = DATA / "places" / "tl_2024_53_place.zip"
+REGION = (-123.4, 46.85, -120.9, 48.6)    # lon0, lat0, lon1, lat1: the area the drive rings cover
+DISTRICT_ZOOM, HOOD_ZOOM, CITY_LINE_ZOOM = 11, 12.5, 9
+
+
+def seattle_hoods():
+    """(districts, neighborhoods) GeoDataFrames in lon/lat, or (None, None) if not downloaded."""
+    main, sub = NMA / "seattle_nma_main.geojson", NMA / "seattle_nma_sub.geojson"
+    if not (main.exists() and sub.exists()):
+        return None, None
+    return gpd.read_file(main).to_crs(4326), gpd.read_file(sub).to_crs(4326)
+
+
+def place_labels():
+    """Cities and neighborhoods to label: [lat, lon, name, min zoom, kind]. Ordered most important first.
+    Inside Seattle: the city's official districts and neighborhoods. Elsewhere: OpenStreetMap place names."""
+    if not PLACES_OSM.exists():
+        return []
+    districts, hoods = seattle_hoods()
+    seattle = districts.union_all() if districts is not None else None
+    rows = []
+    if districts is not None:
+        for g, rank in ((districts, DISTRICT_ZOOM), (hoods, HOOD_ZOOM)):
+            col = "S_HOOD" if "S_HOOD" in g.columns else "L_HOOD"
+            for name, geom, big in zip(g[col], g.geometry, g.get("L_HOOD", g[col])):
+                if rank == HOOD_ZOOM and name == big:      # same name as its district: one label is enough
+                    continue
+                pt = geom.representative_point()
+                rows.append((rank, -geom.area * 1e6, round(pt.y, 5), round(pt.x, 5), name,
+                             "district" if rank == DISTRICT_ZOOM else "hood"))
+    from shapely.geometry import Point
+    for e in json.loads(PLACES_OSM.read_text())["elements"]:
+        t = e["tags"]
+        name, kind = t.get("name"), t["place"]
+        if not name or any(w in name for w in PLACE_SKIP):
+            continue
+        if seattle is not None and kind not in ("city",) and seattle.contains(Point(e["lon"], e["lat"])):
+            continue
+        try:
+            pop = int(str(t.get("population", "0")).replace(",", ""))
+        except ValueError:
+            pop = 0
+        if kind in ("city", "town") and pop >= 50000:
+            kind = "big"
+        rows.append((PLACE_ZOOM[kind], -pop, round(e["lat"], 5), round(e["lon"], 5), name,
+                     "city" if kind in ("big", "city", "town") else "town" if kind == "village" else "hood"))
+    rows.sort()
+    return [[lat, lon, name, z, k] for z, _, lat, lon, name, k in rows]
+
+
+def boundary_lines():
+    """Outlines: incorporated city limits (Census), Seattle districts and neighborhoods (City of Seattle)."""
+    from shapely.geometry import box, mapping
+    def simple(gdf, meters):
+        g = gpd.GeoSeries(gdf.geometry.to_crs(32610).boundary.simplify(meters), crs=32610).to_crs(4326)
+        return [json.loads(json.dumps(mapping(x)), parse_float=lambda v: round(float(v), 5)) for x in g if not x.is_empty]
+    out = {}
+    if TIGER_PLACES.exists():
+        pl = gpd.read_file(f"zip://{TIGER_PLACES}").to_crs(4326)
+        pl = pl[(pl["FUNCSTAT"] == "A") & pl.intersects(box(*REGION))]      # active city governments, not CDPs
+        out["city"] = simple(pl, 30)
+    districts, hoods = seattle_hoods()
+    if districts is not None:
+        out["district"] = simple(districts, 10)
+        out["hood"] = simple(hoods, 10)
+    return out
+
+
+PLACE_JS = """
+window.addEventListener('load', function() {
+  var map = __MAP__;
+  var PLACES = __PLACES__;          // [lat, lon, name, min zoom, kind], most important first
+  map.createPane('placeLabels');
+  var pane = map.getPane('placeLabels');
+  pane.style.zIndex = 450; pane.style.pointerEvents = 'none';   // above the data, below the work pin
+  var labels = PLACES.map(function(p) {
+    var m = L.marker([p[0], p[1]], {pane: 'placeLabels', interactive: false, keyboard: false,
+      icon: L.divIcon({className: 'pl pl-' + p[4], html: '<span>' + p[2] + '</span>', iconSize: null})});
+    m.minZoom = p[3]; m.kind = p[4]; m.text = p[2];
+    return m;
+  });
+  map.createPane('placeLines');
+  var lp = map.getPane('placeLines');
+  lp.style.zIndex = 445; lp.style.pointerEvents = 'none';
+  var LINES = __LINES__;
+  var LINE_ZOOM = {city: __CITY_Z__, district: __DISTRICT_Z__, hood: __HOOD_Z__};
+  var lineLayers = {};
+  Object.keys(LINES).forEach(function(k) {
+    lineLayers[k] = L.geoJSON({type: 'GeometryCollection', geometries: LINES[k]},
+      {pane: 'placeLines', interactive: false, className: 'bl bl-' + k, style: function() { return {}; }});
+  });
+  function refreshLines() {
+    var z = map.getZoom();
+    Object.keys(lineLayers).forEach(function(k) {
+      var on = z >= LINE_ZOOM[k];
+      if (on && !map.hasLayer(lineLayers[k])) lineLayers[k].addTo(map);
+      if (!on && map.hasLayer(lineLayers[k])) map.removeLayer(lineLayers[k]);
+    });
+  }
+  var group = L.layerGroup().addTo(map);
+  // Show places allowed at this zoom; skip any that would overlap a more important one already shown
+  function refresh() {
+    var z = map.getZoom(), boxes = [];
+    group.clearLayers();
+    labels.forEach(function(m) {
+      if (z < m.minZoom) return;
+      var pt = map.latLngToLayerPoint(m.getLatLng());
+      var w = m.text.length * (m.kind === 'city' ? 7.6 : m.kind === 'district' ? 7.4 : 6.4) / 2 + 6, h = m.kind === 'city' ? 10 : 9;
+      var b = [pt.x - w, pt.y - h, pt.x + w, pt.y + h];
+      for (var i = 0; i < boxes.length; i++) {
+        var o = boxes[i];
+        if (b[0] < o[2] && b[2] > o[0] && b[1] < o[3] && b[3] > o[1]) return;
+      }
+      boxes.push(b);
+      group.addLayer(m);
+    });
+  }
+  map.on('zoomend', function() { refresh(); refreshLines(); });
+  refresh(); refreshLines();
+});
+"""
+
+PLACE_CSS = """
+<style>
+  .pl { background: none; border: none; white-space: nowrap; }
+  .pl span { position: relative; display: inline-block; transform: translate(-50%, -50%); font-family: var(--ui-font, sans-serif);
+             color: #2b2b2b; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 2px #fff; }
+  .pl-city span { font-size: 13px; font-weight: 700; letter-spacing: 0.2px; }
+  .pl-town span { font-size: 11.5px; font-weight: 600; color: #3a3a3a; }
+  .pl-district span { font-size: 12px; font-weight: 700; color: #4a3a2a; text-transform: uppercase; letter-spacing: 0.8px; }
+  .pl-hood span { font-size: 11px; font-weight: 600; color: #3f3326; }
+  /* Outlines: fixed style, set in CSS so the basemap switch can restyle them */
+  path.bl { fill: none; stroke-linejoin: round; }
+  path.bl-city { stroke: #3d3d3d; stroke-width: 1.6px; stroke-opacity: 0.55; }
+  path.bl-district { stroke: #6a4f33; stroke-width: 1.3px; stroke-opacity: 0.55; }
+  path.bl-hood { stroke: #6a4f33; stroke-width: 0.9px; stroke-opacity: 0.45; stroke-dasharray: 3 3; }
+  .sat-mode path.bl { stroke: #fff; stroke-opacity: 0.7; }
+  .sat-mode .pl span { color: #fff; text-shadow: 0 0 3px #000, 0 0 3px #000, 0 0 2px #000; }
+</style>
+"""
+
+
+def add_place_labels(m):
+    js = (PLACE_JS.replace("__LINES__", json.dumps(boundary_lines(), separators=(",", ":")))
+          .replace("__CITY_Z__", str(CITY_LINE_ZOOM)).replace("__DISTRICT_Z__", str(DISTRICT_ZOOM))
+          .replace("__HOOD_Z__", str(HOOD_ZOOM)))
+    js = js.replace("__MAP__", m.get_name()).replace(
+        "__PLACES__", json.dumps(place_labels(), ensure_ascii=False, separators=(",", ":")))
+    m.get_root().script.add_child(folium.Element(js))
+    m.get_root().header.add_child(folium.Element(PLACE_CSS))
 
 
 WORK_HTML = """
@@ -1312,6 +1470,7 @@ def main(basemap="light", out=None):
                     iso_groups["Drive to work"].get_name())
     add_satellite_switch(m, base_layers, iso_groups["Bike to work"].get_name(),
                          iso_groups["Drive to work"].get_name())
+    add_place_labels(m)
 
     # Group the menu into four buckets. Each layer is listed once.
     bucket_members = {

@@ -611,6 +611,25 @@ window.addEventListener('load', function() {
       if (!on && map.hasLayer(lineLayers[k])) map.removeLayer(lineLayers[k]);
     });
   }
+  // Street names only when zoomed far in (Esri label tiles; the gray map's own names, white on satellite)
+  var STREET_ZOOM = 16;
+  map.createPane('streetNames');
+  map.getPane('streetNames').style.zIndex = 440; map.getPane('streetNames').style.pointerEvents = 'none';
+  var ESRI = 'https://server.arcgisonline.com/ArcGIS/rest/services/';
+  var streets = {
+    map: L.tileLayer(ESRI + 'Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}',
+                     {pane: 'streetNames', minZoom: STREET_ZOOM, maxNativeZoom: 16, maxZoom: 19, attribution: 'Street names © Esri'}),
+    sat: L.tileLayer(ESRI + 'Reference/World_Transportation/MapServer/tile/{z}/{y}/{x}',
+                     {pane: 'streetNames', minZoom: STREET_ZOOM, maxNativeZoom: 19, maxZoom: 19, attribution: 'Street names © Esri'})
+  };
+  function refreshStreets() {
+    var want = map.getZoom() >= STREET_ZOOM ? (map.getContainer().classList.contains('sat-mode') ? 'sat' : 'map') : null;
+    Object.keys(streets).forEach(function(k) {
+      if (k === want && !map.hasLayer(streets[k])) streets[k].addTo(map);
+      if (k !== want && map.hasLayer(streets[k])) map.removeLayer(streets[k]);
+    });
+  }
+  new MutationObserver(refreshStreets).observe(map.getContainer(), {attributes: true, attributeFilter: ['class']});
   var group = L.layerGroup().addTo(map);
   // Show places allowed at this zoom; skip any that would overlap a more important one already shown
   function refresh() {
@@ -629,8 +648,8 @@ window.addEventListener('load', function() {
       group.addLayer(m);
     });
   }
-  map.on('zoomend', function() { refresh(); refreshLines(); });
-  refresh(); refreshLines();
+  map.on('zoomend', function() { refresh(); refreshLines(); refreshStreets(); });
+  refresh(); refreshLines(); refreshStreets();
 });
 """
 
@@ -753,7 +772,7 @@ window.addEventListener('load', function() {
   map.addControl(new WorkControl());
   var btn = document.getElementById('work-open');
   var calcBanner = L.DomUtil.create('div', 'calc-banner', map.getContainer());
-  var CALC_TEXT = {snap: 'Snapping to nearest road…', calc: 'Calculating commute times<small> · about 10 seconds</small>'};
+  var CALC_TEXT = {snap: 'Snapping to nearest road…', calc: 'Calculating commute times<small> · about 7 seconds</small>'};
   // calculating('snap' | 'calc' | false): one status, centered on the map
   function calculating(step) {
     if (step) calcBanner.innerHTML = '<span class="calc-spin"></span><span>' + CALC_TEXT[step] + '</span>';
@@ -786,9 +805,19 @@ window.addEventListener('load', function() {
     var place = a.neighbourhood || a.suburb || a.city || a.town || '';
     return street ? street + (place ? ', ' + place : '') : null;
   }
+  // Public routing server: at most about 1 request started per second. Requests are spaced by their start
+  // times and overlap, rather than each one waiting for the previous answer.
+  var nextSlot = 0;
+  function valhalla(path, q) {
+    var now = Date.now(), at = Math.max(now, nextSlot);
+    nextSlot = at + 1050;
+    return wait(at - now).then(function() {
+      return fetch('https://valhalla1.openstreetmap.de/' + path + '?json=' + encodeURIComponent(JSON.stringify(q)));
+    });
+  }
   function snapToRoad(ll) {
     var q = {locations: [{lat: ll.lat, lon: ll.lng}], costing: 'auto'};
-    return fetch('https://valhalla1.openstreetmap.de/locate?json=' + encodeURIComponent(JSON.stringify(q)))
+    return valhalla('locate', q)
       .then(function(r) { return r.json(); })
       .then(function(d) {
         var best = null, bestD = Infinity;
@@ -812,13 +841,15 @@ window.addEventListener('load', function() {
     calculating('snap');
     var snapped;
     snapToRoad(marker.getLatLng())
-      .then(function(ll) { snapped = ll; marker.setLatLng(ll); return addressAt(ll); })
+      .then(function(ll) {
+        snapped = ll; marker.setLatLng(ll);
+        recompute(ll.lat, ll.lng);             // the address lookup (another server) runs alongside
+        return addressAt(ll);
+      })
       .then(function(label) {
         setMarker(snapped.lat, snapped.lng, label);
         localStorage.setItem(KEY, JSON.stringify({lat: snapped.lat, lon: snapped.lng, label: label}));
-        return wait(1100);   // routing server: about 1 request per second
-      })
-      .then(function() { recompute(snapped.lat, snapped.lng); });
+      });
   });
 
   function open() { modal.classList.add('open'); msg.textContent = ''; input.focus(); }
@@ -880,7 +911,7 @@ window.addEventListener('load', function() {
     var q = {locations: [{lat: lat, lon: lon}], costing: costing,
              contours: times.map(function(t) { return {time: t}; }), polygons: true,
              denoise: 0.5, generalize: 50};   // drop small islands; simplify edges (meters)
-    return fetch('https://valhalla1.openstreetmap.de/isochrone?json=' + encodeURIComponent(JSON.stringify(q)))
+    return valhalla('isochrone', q)
       .then(function(r) { return r.json(); })
       .then(function(d) {
         if (d.error) throw new Error(d.error);
@@ -896,13 +927,11 @@ window.addEventListener('load', function() {
   function computeMode(costing, lat, lon, times) {
     var all = {};
     var PC = window.polygonClipping;
-    var chain = Promise.resolve();
-    for (var i = 0; i < times.length; i += 4) (function(chunk, first) {
-      chain = chain.then(function() { return first ? null : wait(1100); })
-        .then(function() { return fetchContours(costing, lat, lon, chunk); })
-        .then(function(c) { Object.assign(all, c); });
-    })(times.slice(i, i + 4), i === 0);
-    return chain
+    var asks = [];
+    for (var i = 0; i < times.length; i += 4) {
+      asks.push(fetchContours(costing, lat, lon, times.slice(i, i + 4)).then(function(c) { Object.assign(all, c); }));
+    }
+    return Promise.all(asks)
       .then(function() {
         var bands = [], prev = null;
         times.forEach(function(mins) {
@@ -1091,12 +1120,12 @@ window.addEventListener('load', function() {
     var my = ++runId;
     calculating('calc');
     var res = {lat: lat, lon: lon};
-    return computeMode('bicycle', lat, lon, CUSTOM_BANDS)
-      .then(function(b) { res.bike = b; return wait(1100); })
-      .then(function() { return computeMode('auto', lat, lon, DRIVE_TIMES); })
-      .then(function(d) {
+    // Both modes at once: requests are spaced by the scheduler, and one mode's shapes are processed
+    // while the other's answers are still on the way
+    return Promise.all([computeMode('auto', lat, lon, DRIVE_TIMES), computeMode('bicycle', lat, lon, CUSTOM_BANDS)])
+      .then(function(r) {
         if (my !== runId) return;
-        res.drive = d;
+        res.drive = r[0]; res.bike = r[1];
         applyBands(res);
         btn.textContent = 'Change work location';
         calculating(false);

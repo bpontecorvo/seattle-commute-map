@@ -38,6 +38,7 @@ ISO_COLORS = {20: "#08306b", 30: "#08519c", 40: "#2171b5", 50: "#4292c6", 60: "#
 # Satellite basemap only: bright plasma ramp (near = yellow, far = purple), white outlines, lighter fill
 # Street parking occupancy classes (% of legal spaces filled). SDOT aims for 70-85%.
 PARK_LAYER = "How full (SDOT counts, 2014–19)"
+PPSF_LAYER = "Price per sq ft (home sales)"
 PARK_BREAKS = [50, 70, 85, 100]
 PARK_COLORS = ["#1a9850", "#91cf60", "#fee08b", "#fc8d59", "#d73027"]
 # Photo-based parking estimate (Seattle)
@@ -66,6 +67,7 @@ LAYER_INFO = {
     "Share of renters": f"Share of occupied homes that are rented, by block group, shown in fixed classes (0–20%, 20–40%, 40–60%, 60–80%, 80–100%). Source: {CENSUS} (table B25003).",
     "Median home value": f"Median value of owner-occupied homes, by block group, shown in five classes (quantiles). Source: {CENSUS} (table B25077). Self-reported by owners, so may lag the market.",
     "Median rent": f"Median monthly rent including utilities, by block group. Source: {CENSUS} (table B25064).",
+    PPSF_LAYER: "Sale price per square foot of living area: the median of recent ordinary home sales (houses and condos) in each block group, so small cheap condos don't look like bargains. Sales from the last 3 years, adjusted to today's prices with a countywide monthly index. Block groups with fewer than 8 sales use the nearest sales within 1.5 km (hatched). Hover for houses and condos separately. King County only. Source: King County Assessor (sales, building and condo unit records).",
     "Typical home value by ZIP": f"Typical home value in each ZIP code (Zillow Home Value Index, all homes). Source: {ZILLOW}.",
     "Typical rent by ZIP": f"Typical monthly rent in each ZIP code (Zillow Observed Rent Index, all rentals). Source: {ZILLOW}.",
     "Permit parking zones (RPZ)": "Seattle Residential Parking Zone (RPZ) areas, where street parking is limited to permit holders. Source: City of Seattle Department of Transportation, Restricted Parking Zones dataset (City of Seattle ArcGIS open data).",
@@ -256,7 +258,7 @@ def short_value(v, kind):
     return f"${v:.0f}"
 
 
-def classed_layer(name, values, fmt, colors, breaks, geoms, show, kind, label_of, flags=None, hatch=False):
+def classed_layer(name, values, fmt, colors, breaks, geoms, show, kind, label_of, flags=None, hatch=False, tip_of=None):
     """Discrete choropleth: each block group gets one of len(colors) classes separated by breaks.
     Block groups flagged unreliable (flags[key] True) are hatched in their class color."""
     group = folium.FeatureGroup(name=name, show=show)
@@ -268,7 +270,9 @@ def classed_layer(name, values, fmt, colors, breaks, geoms, show, kind, label_of
         unreliable = bool(flags.get(key))
         fill = f"url(#hatch-{colors[cls][1:]})" if (hatch and unreliable) else colors[cls]
         tip = f"{label_of(key)}: {fmt.format(v)}"
-        if unreliable:
+        if tip_of:
+            tip = tip_of(key, v)
+        elif unreliable:
             tip += " (less reliable: margin of error above 30% of the estimate)"
         folium.GeoJson(
             geoms[key],
@@ -1381,6 +1385,31 @@ def main(basemap="light", out=None):
         full_note = note
         choro[name] = (group, class_legend_html(f"legend_{len(choro)}", name, colors, breaks, kind, full_note))
 
+    # ---- Price per square foot of recent sales (King County Assessor; build_price_per_sqft.py) ----
+    ppsf_path = DATA / "price_per_sqft_bg.json"
+    if ppsf_path.exists():
+        P = json.loads(ppsf_path.read_text())
+        pb, pm = P["bg"], P["meta"]
+        vals = {g: o["ppsf"] for g, o in pb.items() if g in bg_geoms}
+        breaks = [350.0, 450.0, 550.0, 700.0]     # round dollars; spreads out the expensive end
+
+        def ppsf_tip(g, v):
+            o = pb[g]
+            where = acs[g]["name"] if g in acs else g
+            parts = [f"{where}: ${v:,.0f} per sq ft"]
+            sub = [f"houses ${o['house']:,}" for _ in [0] if o["house"]] + [f"condos ${o['condo']:,}" for _ in [0] if o["condo"]]
+            if sub:
+                parts.append(" · ".join(sub))
+            parts.append(f"{o['n']} sales ({o['n_house']} houses, {o['n_condo']} condos)"
+                         + (", from nearby blocks: few sales here" if o["nearby"] else ""))
+            return "<br>".join(parts)
+        group = classed_layer(PPSF_LAYER, vals, "${:,.0f}/sq ft", CIVIDIS_5, breaks, bg_geoms, show=False, kind="money",
+                              label_of=lambda g: g, flags={g: pb[g]["nearby"] for g in vals}, hatch=True, tip_of=ppsf_tip)
+        choro[PPSF_LAYER] = (group, class_legend_html(
+            f"legend_{len(choro)}", PPSF_LAYER, CIVIDIS_5, breaks, "money",
+            f"Sales {pm['years']} years to {pm['end']}, adjusted to today's prices. King County only. "
+            "Hatched: few sales, so nearby sales are used."))
+
     # ---- ZIP choropleths ----
     zrows = {r["zip"]: r for r in csv.DictReader(open(DATA / "zip_summary_radius.csv", newline=""))}
     zbounds = json.loads((DATA / "wa_zip_boundaries.geojson").read_text())["features"]
@@ -1480,7 +1509,7 @@ def main(basemap="light", out=None):
         ("Renting", [("Share of renters", "Share"), ("Median rent", "Rent"),
                     ("Typical rent by ZIP", "ZIP")]),
         ("Parking", [(EST_LAYER, "Pressure"), ("Permit parking zones (RPZ)", "Permits"), (PARK_LAYER, "Full")]),
-        ("Buying", [("Median home value", "Value"), ("Household income", "Income"),
+        ("Buying", [("Median home value", "Value"), (PPSF_LAYER, "$/sq ft"), ("Household income", "Income"),
                         ("Typical home value by ZIP", "ZIP")]),
     ]
     band_object = {**{k: v[0] for k, v in choro.items()}, "Permit parking zones (RPZ)": rpz_group, PARK_LAYER: park_group, EST_LAYER: est_group,
@@ -1507,8 +1536,8 @@ def main(basemap="light", out=None):
         "Renting": [choro["Share of renters"][0], choro["Median rent"][0],
                    choro["Typical rent by ZIP"][0]],
         "Parking": [est_group, rpz_group, park_group],
-        "Buying": [choro["Median home value"][0], choro["Household income"][0],
-                       choro["Typical home value by ZIP"][0]],
+        "Buying": [choro["Median home value"][0]] + ([choro[PPSF_LAYER][0]] if PPSF_LAYER in choro else [])
+                  + [choro["Household income"][0], choro["Typical home value by ZIP"][0]],
     }
     folium.plugins.GroupedLayerControl(groups=bucket_members, collapsed=False, exclusive_groups=False).add_to(m)
 

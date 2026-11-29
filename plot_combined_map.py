@@ -76,7 +76,7 @@ LAYER_INFO = {
     PARK_LAYER: "How full on-street parking typically is on each side of each block: parked cars divided by legal spaces, averaged over the study hours (about 8 am to 10 pm). Green = easy to find a spot, red = usually full; over 100% means cars parked in unmarked or illegal space. Covers only the neighborhoods SDOT studied, mostly paid-parking areas, and the newest counts are from 2019. Typical values, not live. Source: City of Seattle SDOT Annual Parking Study (2014–2019) and SDOT Blockface layer (City of Seattle open data).",
     EST_LAYER: "How hard street parking tends to be, as a smooth neighborhood-scale surface. Measure: cars seen in Mapillary street photos per legal space (SDOT Blockface), using Mapillary's automatic car detection, up to 3 photos per block, mostly daytime photos from 2019 to 2025. Background: each block takes the median of photographed blocks within 200 m (one block's photos are too noisy alone), blended into a continuous surface over about 100 m. Faded = few photographed blocks nearby; blank = no photographed block within 200 m, or water. Red streets = usually full: at least 1 car seen per 2 legal spaces in the median of 2 or more photos on different days, on blocks with 8+ legal spaces (about as packed as a street photo can show). Darker = more cars per space compared with the rest of the area; it is a relative measure, not a count of open spaces, and not live. Zoom in to street level to see each block's own numbers. Outside Seattle (Shoreline and Kenmore to Burien and Renton, east to Bellevue, Kirkland and Redmond) there is no count of legal spaces, so they are estimated from OpenStreetMap street length, calibrated on Seattle's counted blocks; suburban main roads are left out unless OpenStreetMap tags them with parking. Suburban values are rougher. Source: Mapillary images and detections (CC BY-SA); City of Seattle SDOT Blockface; OpenStreetMap.",
     "Bike to work": "How long it takes to bike to the work pin. Drag the pin or use Set work location to move it. Default pin (333 Dexter Ave N): 20–90 min, OpenRouteService. Moved pin: 20–60 min, calculated in your browser with the public Valhalla server. Both use OpenStreetMap roads.",
-    "Drive to work": "How long it takes to drive between home and the work pin. The Drive traffic slider sets the time of day: mornings show driving to work, arriving by that hour; afternoons and evenings show driving home, leaving work then (typical weekday traffic, TomTom historic data); None = empty roads. Default pin (333 Dexter Ave N): 20–90 min, empty roads from OpenRouteService. Drag the pin or use Set work location to move it: the moved pin's empty-road times are calculated in your browser with the public Valhalla server (up to 60 min), and its traffic times are approximate: slowed by as much as traffic slows trips from 333 Dexter at that hour. Both use OpenStreetMap roads.",
+    "Drive time": "How long it takes to drive between home and the work pin. The Drive traffic slider sets the time of day: mornings show driving to work, arriving by that hour; afternoons and evenings show driving home, leaving work then (typical weekday traffic, TomTom historic data); None = empty roads. Default pin (333 Dexter Ave N): 20–90 min, empty roads from OpenRouteService. Drag the pin or use Set work location to move it: the moved pin's empty-road times are calculated in your browser with the public Valhalla server (up to 60 min), and its traffic times are approximate: slowed by as much as traffic slows trips from 333 Dexter at that hour. Both use OpenStreetMap roads.",
 }
 
 def iso_band_text(mins, prev):
@@ -180,10 +180,10 @@ def iso_key_html():
         for i, m in enumerate(times)
     )
     title_text = html.escape(
-        "Travel time to the work pin, by bike or car. Drag the pin to move it.", quote=True)
+        "Travel time between home and the work pin, by bike or car. Drag the pin to move it.", quote=True)
     return (
         '<div id="iso_legend" class="map-legend iso-key">'
-        f'<b class="iso-title" title="{title_text}">Time to work <span class="unit">minutes</span></b>'
+        f'<b class="iso-title" title="{title_text}"><span class="iso-title-text">Drive time</span> <span class="unit">minutes</span></b>'
         f'<div class="iso-rows">{rows}</div></div>'
     )
 
@@ -1061,7 +1061,7 @@ window.addEventListener('load', function() {
   var customRes = null, approxCache = {};
   function applyDrive(res) {
     customRes = res; approxCache = {};
-    if (!TRAFFIC) { drawBands(driveGroup, 'Drive to work', freeRings(res)); setKeyBands(60); }
+    if (!TRAFFIC) { drawBands(driveGroup, 'Drive time', freeRings(res)); setKeyBands(60); }
     trafficSync(false);
   }
   function applyBike(bands) {
@@ -1138,6 +1138,9 @@ window.addEventListener('load', function() {
     var box = tCtl.getContainer(), i = +tRange.value, st = tStops[i];
     var val = document.getElementById('t-val'), note = document.getElementById('t-note');
     var approx = !atDefault;
+    window.__driveTitle = st.none ? 'Drive, no traffic' :
+      (st.dir === 'to' ? 'Drive to work, arriving ' : 'Drive home, leaving ') + fmtHour(st.h);
+    if (window.syncIsoTitle) window.syncIsoTitle();
     if (approx && !(customRes && TRAFFIC.equiv)) {     // moved pin still calculating
       box.classList.add('off'); tRange.disabled = true;
       val.textContent = 'No traffic'; note.textContent = 'Calculating for the new pin…';
@@ -1570,9 +1573,9 @@ def main(basemap="light", out=None):
     est_blocks.add_to(m)
 
     iso_groups = {}
-    for label, fname in [("Bike to work", "isochrones_bike.geojson"), ("Drive to work", "isochrones_drive.geojson")]:
+    for label, fname in [("Bike to work", "isochrones_bike.geojson"), ("Drive time", "isochrones_drive.geojson")]:
         fc = json.loads((ROOT / "output" / fname).read_text())
-        grp = folium.FeatureGroup(name=label, show=(label == "Drive to work"))  # only drive on by default
+        grp = folium.FeatureGroup(name=label, show=(label == "Drive time"))  # only drive on by default
         for feat in sorted(fc["features"], key=lambda f: -f["properties"]["minutes"]):
             mins = feat["properties"]["minutes"]
             folium.GeoJson(
@@ -1585,7 +1588,7 @@ def main(basemap="light", out=None):
 
     # ---- Phone toggle band (above the map; hidden on desktop) ----
     band_columns = [
-        ("Commute", [("Bike to work", "Bike"), ("Drive to work", "Drive")]),
+        ("Commute", [("Bike to work", "Bike"), ("Drive time", "Drive")]),
         ("Renting", [("Share of renters", "Share"), ("Median rent", "Rent"), (RENT_SIZE_LAYER, "Same size"),
                     ("Typical rent by ZIP", "ZIP")]),
         ("Parking", [(EST_LAYER, "Pressure"), ("Permit parking zones (RPZ)", "Permits"), (PARK_LAYER, "Full")]),
@@ -1593,7 +1596,7 @@ def main(basemap="light", out=None):
                         ("Typical home value by ZIP", "ZIP")]),
     ]
     band_object = {**{k: v[0] for k, v in choro.items()}, "Permit parking zones (RPZ)": rpz_group, PARK_LAYER: park_group, EST_LAYER: est_group,
-                   "Bike to work": iso_groups["Bike to work"], "Drive to work": iso_groups["Drive to work"]}
+                   "Bike to work": iso_groups["Bike to work"], "Drive time": iso_groups["Drive time"]}
     cols_html = ""
     for heading, items in band_columns:
         rows = "".join(
@@ -1605,14 +1608,14 @@ def main(basemap="light", out=None):
     m.get_root().html.add_child(folium.Element(f'<div id="toggle-band" class="toggle-band">{cols_html}</div>'))
 
     add_work_prompt(m, work_marker.get_name(), iso_groups["Bike to work"].get_name(),
-                    iso_groups["Drive to work"].get_name())
+                    iso_groups["Drive time"].get_name())
     add_satellite_switch(m, base_layers, iso_groups["Bike to work"].get_name(),
-                         iso_groups["Drive to work"].get_name())
+                         iso_groups["Drive time"].get_name())
     add_place_labels(m)
 
     # Group the menu into four buckets. Each layer is listed once.
     bucket_members = {
-        "Commute": [iso_groups["Bike to work"], iso_groups["Drive to work"]],
+        "Commute": [iso_groups["Bike to work"], iso_groups["Drive time"]],
         "Renting": [choro["Share of renters"][0], choro["Median rent"][0]]
                    + ([choro[RENT_SIZE_LAYER][0]] if RENT_SIZE_LAYER in choro else []) + [choro["Typical rent by ZIP"][0]],
         "Parking": [est_group, rpz_group, park_group],
@@ -1794,18 +1797,21 @@ def main(basemap="light", out=None):
       function syncKey() {
         var on = commuteLayers.some(function(l) { return map.hasLayer(l); });
         if (key) key.style.display = on ? 'block' : 'none';
+        var t = key && key.querySelector('.iso-title-text');
+        if (t) t.textContent = map.hasLayer(window.__BIKE__) ? 'Bike to work' : (window.__driveTitle || 'Drive time');
       }
+      window.syncIsoTitle = syncKey;
       map.on('layeradd layerremove', syncKey);
       syncKey();
     });
-    """.replace("__MAP__", m.get_name()).replace("__BIKE__", iso_groups["Bike to work"].get_name()).replace("__DRIVE__", iso_groups["Drive to work"].get_name())
+    """.replace("__MAP__", m.get_name()).replace("__BIKE__", iso_groups["Bike to work"].get_name()).replace("__DRIVE__", iso_groups["Drive time"].get_name())
     m.get_root().script.add_child(folium.Element(key_js))
 
     # Bike and Drive are one-at-a-time: turning one on turns the other off (and unticks its box)
     commute_js = """
     window.addEventListener('load', function() {
       var map = __MAP__;
-      var pair = [[window.__BIKE__, 'Bike to work'], [window.__DRIVE__, 'Drive to work']];
+      var pair = [[window.__BIKE__, 'Bike to work'], [window.__DRIVE__, 'Drive time']];
       function nameOf(label) {
         var c = label.cloneNode(true);
         c.querySelectorAll('.lyr-info, .info-ico').forEach(function(n) { n.remove(); });
@@ -1825,7 +1831,7 @@ def main(basemap="light", out=None):
         });
       });
     });
-    """.replace("__MAP__", m.get_name()).replace("__BIKE__", iso_groups["Bike to work"].get_name()).replace("__DRIVE__", iso_groups["Drive to work"].get_name())
+    """.replace("__MAP__", m.get_name()).replace("__BIKE__", iso_groups["Bike to work"].get_name()).replace("__DRIVE__", iso_groups["Drive time"].get_name())
     m.get_root().script.add_child(folium.Element(commute_js))
 
 

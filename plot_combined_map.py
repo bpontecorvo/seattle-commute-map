@@ -39,6 +39,7 @@ ISO_COLORS = {20: "#08306b", 30: "#08519c", 40: "#2171b5", 50: "#4292c6", 60: "#
 # Street parking occupancy classes (% of legal spaces filled). SDOT aims for 70-85%.
 PARK_LAYER = "How full (SDOT counts, 2014–19)"
 PPSF_LAYER = "Price per sq ft (home sales)"
+RENT_SIZE_LAYER = "Rent, same-size homes (test)"
 PARK_BREAKS = [50, 70, 85, 100]
 PARK_COLORS = ["#1a9850", "#91cf60", "#fee08b", "#fc8d59", "#d73027"]
 # Photo-based parking estimate (Seattle)
@@ -67,6 +68,7 @@ LAYER_INFO = {
     "Share of renters": f"Share of occupied homes that are rented, by block group, shown in fixed classes (0–20%, 20–40%, 40–60%, 60–80%, 80–100%). Source: {CENSUS} (table B25003).",
     "Median home value": f"Median value of owner-occupied homes, by block group, shown in five classes (quantiles). Source: {CENSUS} (table B25077). Self-reported by owners, so may lag the market.",
     "Median rent": f"Median monthly rent including utilities, by block group. Source: {CENSUS} (table B25064).",
+    RENT_SIZE_LAYER: "Test layer. Median rent adjusted for home size, so areas full of studios don't look cheap and areas of 3-bedroom houses don't look expensive. For each census tract, the median rent for each bedroom count (studio to 4 bedrooms) is compared with the median for that size across the region; the comparisons are averaged by how many rentals of each size the tract has, then shown as the rent of a typical 1-bedroom at that level. Hover for the actual medians by size. By census tract: the Census does not publish rent by bedrooms for block groups. Hatched: margins of error above 30%. Source: Census ACS 2020–2024 (tables B25031, B25042).",
     PPSF_LAYER: "Sale price per square foot of living area: the median of recent ordinary home sales (houses and condos) in each block group, so small cheap condos don't look like bargains. Sales from the last 3 years, adjusted to today's prices with a countywide monthly index. Block groups with fewer than 8 sales use the nearest sales within 1.5 km (hatched). Hover for houses and condos separately. King County only. Source: King County Assessor (sales, building and condo unit records).",
     "Typical home value by ZIP": f"Typical home value in each ZIP code (Zillow Home Value Index, all homes). Source: {ZILLOW}.",
     "Typical rent by ZIP": f"Typical monthly rent in each ZIP code (Zillow Observed Rent Index, all rentals). Source: {ZILLOW}.",
@@ -204,6 +206,50 @@ def share_unreliable(num, num_moe, den, den_moe):
     return (se_p / p) > 0.30
 
 
+def rent_by_size(bgs):
+    """Size-adjusted rent by census tract: ({tract: 1-bedroom-equivalent rent}, {tract: tooltip}, {tract: unreliable},
+    {tract: geometry}), or None if data/acs_tract_rent_bedrooms.json is missing."""
+    path = DATA / "acs_tract_rent_bedrooms.json"
+    if not path.exists():
+        return None
+    rows = json.loads(path.read_text())
+    h, body = rows[0], rows[1:]
+    sizes = ["studio", "1 bed", "2 bed", "3 bed", "4 bed"]
+    def num(r, col):
+        v = r[h.index(col)]
+        return float(v) if v not in (None, "") and float(v) > MISSING else None
+    tracts = set(bgs["GEOID"].str[:11])
+    data = {}
+    for r in body:
+        t = r[h.index("state")] + r[h.index("county")] + r[h.index("tract")]
+        if t not in tracts:
+            continue
+        data[t] = [(num(r, f"B25031_00{i + 2}E"), num(r, f"B25031_00{i + 2}M"), num(r, f"B25042_0{i + 10}E") or 0)
+                   for i in range(len(sizes))]
+    region = [float(np.median([d[i][0] for d in data.values() if d[i][0]])) for i in range(len(sizes))]
+    vals, tips, flags = {}, {}, {}
+    for t, d in data.items():
+        use = [(i, med, moe, n) for i, (med, moe, n) in enumerate(d) if med and n > 0]
+        w = sum(n for *_, n in use)
+        if not use or w < 30:
+            continue
+        idx = sum(n * med / region[i] for i, med, _, n in use) / w
+        vals[t] = idx * region[1]
+        cv = sum(n * ((moe or 0) / 1.645 / med) for i, med, moe, n in use) / w
+        capped = any(med >= 3501 for _, med, _, _ in use)      # Census reports rents above $3,500 as "$3,500+"
+        flags[t] = cv > 0.30 or capped
+        actual = " · ".join(f"{sizes[i]} " + ("$3,500+" if med >= 3501 else f"${med:,.0f}") for i, med, _, n in use)
+        name = f"Census tract {int(t[5:9])}" + (f".{t[9:]}" if t[9:] != "00" else "")
+        tips[t] = (f"{name}: ${vals[t]:,.0f}/mo for a typical 1-bedroom at this area's level "
+                   f"({(idx - 1) * 100:+.0f}% vs region)<br>Actual medians: {actual}"
+                   + ("<br>At least this much: the Census caps rents at $3,500+" if capped else "")
+                   + ("<br>Less reliable: large margins of error" if cv > 0.30 else ""))
+    g = bgs.assign(tract=bgs["GEOID"].str[:11])
+    g = g[g["tract"].isin(vals)].dissolve(by="tract")
+    geoms = {t: geom.simplify(0.0001).__geo_interface__ for t, geom in zip(g.index, g.geometry)}
+    return vals, tips, flags, geoms
+
+
 def load_bg_acs():
     rows = json.loads((DATA / "acs_bg_region.json").read_text())
     header, body = rows[0], rows[1:]
@@ -253,8 +299,10 @@ def short_value(v, kind):
         return f"{v:.0f}%"
     if v >= 1e6:
         return f"${v / 1e6:.1f}M"
-    if v >= 1e3:
+    if v >= 1e4:
         return f"${v / 1e3:.0f}k"
+    if v >= 1e3:
+        return f"${v / 1e3:.1f}k"
     return f"${v:.0f}"
 
 
@@ -1385,6 +1433,18 @@ def main(basemap="light", out=None):
         full_note = note
         choro[name] = (group, class_legend_html(f"legend_{len(choro)}", name, colors, breaks, kind, full_note))
 
+    # ---- Test: rent adjusted for home size, by census tract ----
+    rs = rent_by_size(bgs[bgs["GEOID"].isin(bg_geoms)])
+    if rs:
+        rvals, rtips, rflags, rgeoms = rs
+        rbreaks = [float(np.percentile(list(rvals.values()), q)) for q in (20, 40, 60, 80)]
+        group = classed_layer(RENT_SIZE_LAYER, rvals, "${:,.0f}/mo", CIVIDIS_5, rbreaks, rgeoms, show=False, kind="money",
+                              label_of=lambda t: t, flags=rflags, hatch=True, tip_of=lambda t, v: rtips[t])
+        choro[RENT_SIZE_LAYER] = (group, class_legend_html(
+            f"legend_{len(choro)}", RENT_SIZE_LAYER, CIVIDIS_5, rbreaks, "money",
+            "Test. Rent of a typical 1-bedroom at each tract's rent level, so home sizes compare fairly. "
+            "Census tracts. Hatched: less reliable, or rents above the Census $3,500 cap."))
+
     # ---- Price per square foot of recent sales (King County Assessor; build_price_per_sqft.py) ----
     ppsf_path = DATA / "price_per_sqft_bg.json"
     if ppsf_path.exists():
@@ -1506,7 +1566,7 @@ def main(basemap="light", out=None):
     # ---- Phone toggle band (above the map; hidden on desktop) ----
     band_columns = [
         ("Commute", [("Bike to work", "Bike"), ("Drive to work", "Drive")]),
-        ("Renting", [("Share of renters", "Share"), ("Median rent", "Rent"),
+        ("Renting", [("Share of renters", "Share"), ("Median rent", "Rent"), (RENT_SIZE_LAYER, "Same size"),
                     ("Typical rent by ZIP", "ZIP")]),
         ("Parking", [(EST_LAYER, "Pressure"), ("Permit parking zones (RPZ)", "Permits"), (PARK_LAYER, "Full")]),
         ("Buying", [("Median home value", "Value"), (PPSF_LAYER, "$/sq ft"), ("Household income", "Income"),
@@ -1533,8 +1593,8 @@ def main(basemap="light", out=None):
     # Group the menu into four buckets. Each layer is listed once.
     bucket_members = {
         "Commute": [iso_groups["Bike to work"], iso_groups["Drive to work"]],
-        "Renting": [choro["Share of renters"][0], choro["Median rent"][0],
-                   choro["Typical rent by ZIP"][0]],
+        "Renting": [choro["Share of renters"][0], choro["Median rent"][0]]
+                   + ([choro[RENT_SIZE_LAYER][0]] if RENT_SIZE_LAYER in choro else []) + [choro["Typical rent by ZIP"][0]],
         "Parking": [est_group, rpz_group, park_group],
         "Buying": [choro["Median home value"][0]] + ([choro[PPSF_LAYER][0]] if PPSF_LAYER in choro else [])
                   + [choro["Household income"][0], choro["Typical home value by ZIP"][0]],

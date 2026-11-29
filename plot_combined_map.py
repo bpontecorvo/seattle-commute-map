@@ -311,6 +311,7 @@ def classed_layer(name, values, fmt, colors, breaks, geoms, show, kind, label_of
     Block groups flagged unreliable (flags[key] True) are hatched in their class color."""
     group = folium.FeatureGroup(name=name, show=show)
     flags = flags or {}
+    feats = []
     for key, v in values.items():
         if key not in geoms:
             continue
@@ -322,13 +323,20 @@ def classed_layer(name, values, fmt, colors, breaks, geoms, show, kind, label_of
             tip = tip_of(key, v)
         elif unreliable:
             tip += " (less reliable: margin of error above 30% of the estimate)"
-        folium.GeoJson(
-            geoms[key],
-            style_function=lambda _, c=fill: {"fillColor": c, "color": "#333", "weight": 0.5, "fillOpacity": 0.85, "className": "ov-bg"},
-            highlight_function=lambda _: {"weight": 2.5, "color": "#000"},
-            tooltip=tip,
-        ).add_to(group)
+        feats.append({"type": "Feature", "id": str(key), "properties": {"tip": tip, "fill": fill}, "geometry": geoms[key]})
+    one_layer(feats, 0.85, "ov-bg").add_to(group)
     return group
+
+
+def one_layer(feats, opacity, cls):
+    """All areas of a choropleth as one GeoJSON layer (much smaller page than one layer per area)."""
+    return folium.GeoJson(
+        {"type": "FeatureCollection", "features": feats},
+        style_function=lambda f: {"fillColor": f["properties"]["fill"], "color": "#333", "weight": 0.5,
+                                  "fillOpacity": opacity, "className": cls},
+        highlight_function=lambda _: {"weight": 2.5, "color": "#000"},
+        tooltip=folium.GeoJsonTooltip(fields=["tip"], labels=False, sticky=True),
+    )
 
 
 def class_legend_html(legend_id, name, colors, breaks, kind, note=""):
@@ -358,6 +366,7 @@ def color_layer(name, values, fmt, colors, geoms, show, tooltip_extra=None):
     lo, hi = clip_domain(list(values.values()))
     cmap = cm.LinearColormap(colors, vmin=lo, vmax=hi)
     group = folium.FeatureGroup(name=name, show=show)
+    feats = []
     for key, v in values.items():
         if key not in geoms:
             continue
@@ -365,12 +374,8 @@ def color_layer(name, values, fmt, colors, geoms, show, tooltip_extra=None):
         tip = f"{key}: {fmt.format(v)}"
         if tooltip_extra:
             tip = tooltip_extra(key, v, fmt)
-        folium.GeoJson(
-            geoms[key],
-            style_function=lambda _, c=fill: {"fillColor": c, "color": "#333", "weight": 0.5, "fillOpacity": 0.7, "className": "ov-zip"},
-            highlight_function=lambda _: {"weight": 2.5, "color": "#000"},
-            tooltip=tip,
-        ).add_to(group)
+        feats.append({"type": "Feature", "id": str(key), "properties": {"tip": tip, "fill": fill}, "geometry": geoms[key]})
+    one_layer(feats, 0.7, "ov-zip").add_to(group)
     return group, lo, hi
 
 
@@ -1072,28 +1077,29 @@ window.addEventListener('load', function() {
   }
 
   // ---- Time-of-day traffic slider (default pin only: rings are calculated ahead of time) ----
-  var TRAFFIC = __TRAFFIC__;
+  var TRAFFIC = null;   // filled by traffic_data.js
   var atDefault = true;
   function trafficSync(isDefault) { atDefault = isDefault; if (TRAFFIC) showTraffic(); }
-  if (TRAFFIC) {
+  var tStops, hoursOf, hasTo, TKEY, fmtHour, shortHour, ticks, TrafficControl, tCtl, tRange, saveStop, startAt, syncVisible;
+  function initTraffic() {
     // One timeline: mornings = driving TO work (arriving by that hour), afternoons/evenings = driving home
-    var tStops = [{dir: 'home', h: TRAFFIC.baseline, none: true}];
-    var hoursOf = function(d) { return TRAFFIC[d] ? Object.keys(TRAFFIC[d]).map(Number).sort(function(a, b) { return a - b; }) : []; };
-    var hasTo = !!TRAFFIC.to;
+    tStops = [{dir: 'home', h: TRAFFIC.baseline, none: true}];
+    hoursOf = function(d) { return TRAFFIC[d] ? Object.keys(TRAFFIC[d]).map(Number).sort(function(a, b) { return a - b; }) : []; };
+    hasTo = !!TRAFFIC.to;
     hoursOf('to').forEach(function(h) { tStops.push({dir: 'to', h: h}); });
     hoursOf('home').forEach(function(h) {
       if (h !== TRAFFIC.baseline && (!hasTo || h >= 12)) tStops.push({dir: 'home', h: h});
     });
-    var TKEY = 'trafficStop_v2';
-    var fmtHour = function(h) { return (h % 12 || 12) + (h < 12 ? ' am' : ' pm'); };
-    var shortHour = function(h) { return h === 12 ? 'noon' : (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
-    var ticks = tStops.map(function(st, i) {
+    TKEY = 'trafficStop_v2';
+    fmtHour = function(h) { return (h % 12 || 12) + (h < 12 ? ' am' : ' pm'); };
+    shortHour = function(h) { return h === 12 ? 'noon' : (h % 12 || 12) + (h < 12 ? 'a' : 'p'); };
+    ticks = tStops.map(function(st, i) {
       if (st.none) return '<span style="left:0%;transform:none">none</span>';
       if (st.h % 3 !== 0 || i === 1) return '';    // step 1 sits right next to 'none'
       var pct = 100 * i / (tStops.length - 1);
       return '<span style="left:' + pct + '%">' + shortHour(st.h) + '</span>';
     }).join('');
-    var TrafficControl = L.Control.extend({
+    TrafficControl = L.Control.extend({
       options: {position: 'topleft'},
       onAdd: function() {
         var d = L.DomUtil.create('div', 'traffic-ctl');
@@ -1105,22 +1111,28 @@ window.addEventListener('load', function() {
         return d;
       }
     });
-    var tCtl = new TrafficControl();
+    tCtl = new TrafficControl();
     map.addControl(tCtl);
-    var tRange = document.getElementById('t-range');
-    var saveStop = null;
+    tRange = document.getElementById('t-range');
+    saveStop = null;
     try { saveStop = localStorage.getItem(TKEY); } catch (e) {}
-    var startAt = 0;
+    startAt = 0;
     tStops.forEach(function(st, i) { if (st.dir === (hasTo ? 'to' : 'home') && st.h === (hasTo ? 8 : 17)) startAt = i; });
     tRange.value = saveStop !== null && +saveStop < tStops.length ? saveStop : String(startAt);
     tRange.addEventListener('input', function() {
       try { localStorage.setItem(TKEY, tRange.value); } catch (e) {}
       showTraffic();
     });
-    var syncVisible = function() { tCtl.getContainer().style.display = map.hasLayer(driveGroup) ? '' : 'none'; };
+    syncVisible = function() { tCtl.getContainer().style.display = map.hasLayer(driveGroup) ? '' : 'none'; };
     map.on('overlayadd overlayremove', syncVisible);
     syncVisible();
   }
+  // The rings are a separate file (traffic_data.js), loaded after the page opens: keeps the page small.
+  // A script tag (not fetch) so it also works when the map is opened from disk.
+  window.__trafficLoaded = function(T) { TRAFFIC = T; initTraffic(); trafficSync(atDefault); };
+  var tScript = document.createElement('script');
+  tScript.src = 'traffic_data.js'; tScript.async = true;
+  document.head.appendChild(tScript);
   function showTraffic() {
     var box = tCtl.getContainer(), i = +tRange.value, st = tStops[i];
     var val = document.getElementById('t-val'), note = document.getElementById('t-note');
@@ -1304,8 +1316,7 @@ def add_work_prompt(m, marker_name, bike_name, drive_name):
           .replace("__BIKE__", bike_name).replace("__DRIVE__", drive_name)
           .replace("__ISO_COLORS__", json.dumps({str(k): v for k, v in ISO_COLORS.items()}))
           .replace("__LAT__", repr(DEST[0])).replace("__LON__", repr(DEST[1]))
-          .replace("__WATER__", client_water_json())
-          .replace("__TRAFFIC__", traffic_json()))
+          .replace("__WATER__", client_water_json()))
     m.get_root().header.add_child(folium.Element(
         '<script src="https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js"></script>'))
     m.get_root().script.add_child(folium.Element(js))
@@ -1920,6 +1931,9 @@ def main(basemap="light", out=None):
 
     OUT.parent.mkdir(exist_ok=True)
     m.save(str(out or OUT))
+    t = traffic_json()
+    if t != "null":
+        (Path(out or OUT).parent / "traffic_data.js").write_text(f"window.__trafficLoaded({t});\n")
     shrink_coordinates(Path(out or OUT))
     print(f"Saved {OUT}: {len(bg_geoms)} block groups, {len(zgeoms)} ZIPs, {len(choro)} color layers")
 

@@ -39,7 +39,7 @@ ISO_COLORS = {20: "#08306b", 30: "#08519c", 40: "#2171b5", 50: "#4292c6", 60: "#
 # Street parking occupancy classes (% of legal spaces filled). SDOT aims for 70-85%.
 PARK_LAYER = "How full (SDOT counts, 2014–19)"
 PPSF_LAYER = "Price per sq ft (home sales)"
-RENT_SIZE_LAYER = "Rent, same-size homes (test)"
+RENT_SIZE_LAYER = "Rent, adjusted for home size"
 PARK_BREAKS = [50, 70, 85, 100]
 PARK_COLORS = ["#1a9850", "#91cf60", "#fee08b", "#fc8d59", "#d73027"]
 # Photo-based parking estimate (Seattle)
@@ -68,7 +68,7 @@ LAYER_INFO = {
     "Share of renters": f"Share of occupied homes that are rented, by block group, shown in fixed classes (0–20%, 20–40%, 40–60%, 60–80%, 80–100%). Source: {CENSUS} (table B25003).",
     "Median home value": f"Median value of owner-occupied homes, by block group, shown in five classes (quantiles). Source: {CENSUS} (table B25077). Self-reported by owners, so may lag the market.",
     "Median rent": f"Median monthly rent including utilities, by block group. Source: {CENSUS} (table B25064).",
-    RENT_SIZE_LAYER: "Test layer. Median rent adjusted for home size, so areas full of studios don't look cheap and areas of 3-bedroom houses don't look expensive. For each census tract, the median rent for each bedroom count (studio to 4 bedrooms) is compared with the median for that size across the region; the comparisons are averaged by how many rentals of each size the tract has, then shown as the rent of a typical 1-bedroom at that level. Hover for the actual medians by size. By census tract: the Census does not publish rent by bedrooms for block groups. Hatched: margins of error above 30%. Source: Census ACS 2020–2024 (tables B25031, B25042).",
+    RENT_SIZE_LAYER: "Median rent adjusted for home size, so areas full of studios don't look cheap and areas of 3-bedroom houses don't look expensive. For each census tract, the median rent for each bedroom count (studio to 4 bedrooms) is compared with the median for that size across the region; the comparisons are averaged by how many rentals of each size the tract has, then shown as the rent of a typical 1-bedroom at that level. Hover for the actual medians by size. By census tract: the Census does not publish rent by bedrooms for block groups. Hatched: margins of error above 30%. Source: Census ACS 2020–2024 (tables B25031, B25042).",
     PPSF_LAYER: "Sale price per square foot of living area: the median of recent ordinary home sales (houses and condos) in each block group, so small cheap condos don't look like bargains. Sales from the last 3 years, adjusted to today's prices with a countywide monthly index. Block groups with fewer than 8 sales use the nearest sales within 1.5 km (hatched). Hover for houses and condos separately. King County only. Source: King County Assessor (sales, building and condo unit records).",
     "Typical home value by ZIP": f"Typical home value in each ZIP code (Zillow Home Value Index, all homes). Source: {ZILLOW}.",
     "Typical rent by ZIP": f"Typical monthly rent in each ZIP code (Zillow Observed Rent Index, all rentals). Source: {ZILLOW}.",
@@ -805,7 +805,7 @@ window.addEventListener('load', function() {
   var driveGroup = __DRIVE__;
   var ISO_COLORS = __ISO_COLORS__;
   var DEFAULT = {lat: __LAT__, lon: __LON__};
-  var DEFAULT_LABEL = "Apple · 333 Dexter Ave N";
+  var DEFAULT_LABEL = "Work · 333 Dexter Ave N";
   var KEY = "workLocation";
   var ISO_KEY = "workIsochrones_v2";   // v2: smoothed, clipped rings (older saved copies are ignored)
   var CUSTOM_BANDS = [20, 30, 40, 50, 60];   // the public routing server caps isochrones at 60 minutes
@@ -1405,6 +1405,47 @@ THEME_CSS = """
 """
 
 
+SURFACE_URL = "https://lazy.invalid/parking_surface.png"     # becomes a relative file URL after saving
+
+LAZY_JS = """
+window.addEventListener('load', function() {
+  // Big layers that start hidden: their data lives in layers/*.js and loads the first time they are shown
+  var map = __MAP__, lazy = __LAZY__, done = {};
+  function load(n) {
+    if (done[n]) return; done[n] = 1;
+    var s = document.createElement('script'); s.src = 'layers/' + n + '.js'; s.async = true;
+    document.head.appendChild(s);
+  }
+  lazy.forEach(function(n) { if (window[n] && map.hasLayer(window[n])) load(n); });
+  map.on('layeradd', function(e) { lazy.forEach(function(n) { if (e.layer === window[n]) load(n); }); });
+});
+"""
+
+
+def lazy_names(groups):
+    """Names of the GeoJSON layers inside these (hidden at start) groups."""
+    return [c.get_name() for g in groups for c in g._children.values() if isinstance(c, folium.GeoJson)]
+
+
+def split_lazy(path, names):
+    """Move the data of the lazy layers out of the page into layers/<name>.js; point the parking
+    surface at its own image file."""
+    import shutil
+    d = path.parent / "layers"
+    shutil.rmtree(d, ignore_errors=True)
+    d.mkdir()
+    keep = []
+    for line in path.read_text().split("\n"):
+        name = line.strip().split("_add(", 1)[0]
+        if name in names and line.strip().startswith(name + "_add({"):
+            (d / f"{name}.js").write_text(line.strip() + "\n")
+        else:
+            keep.append(line)
+    path.write_text("\n".join(keep).replace(SURFACE_URL, "parking_surface.png"))
+    if path.parent.resolve() != (ROOT / "output").resolve():
+        shutil.copy(ROOT / "output" / "parking_surface.png", path.parent / "parking_surface.png")
+
+
 def shrink_coordinates(path):
     """Round map coordinates to 5 decimals (about 1 m) in the embedded GeoJSON: smaller file, faster load."""
     num = re.compile(r"(-?\d{1,3}\.\d{5})\d+")
@@ -1420,7 +1461,7 @@ def main(basemap="light", out=None):
     base_layers = add_basemap(m, basemap)
     m.get_root().html.add_child(folium.Element(hatch_svg(CIVIDIS_5 + VIRIDIS_5 + ORANGE_5)))
     m.get_root().header.add_child(folium.Element("<style>.labels-ref { pointer-events: none; }</style>"))
-    work_marker = folium.Marker(DEST, tooltip=folium.Tooltip("Apple Office - 333 Dexter Ave N", permanent=True), icon=folium.Icon(color="black", icon="briefcase"), draggable=True)
+    work_marker = folium.Marker(DEST, tooltip=folium.Tooltip("Work · 333 Dexter Ave N", permanent=True), icon=folium.Icon(color="black", icon="briefcase"), draggable=True)
     work_marker.add_to(m)
 
     choro = {}   # layer name -> (group, legend_id, legend_html)
@@ -1542,9 +1583,8 @@ def main(basemap="light", out=None):
     est_group = folium.FeatureGroup(name=EST_LAYER, show=False)
     est_blocks = folium.FeatureGroup(name="Street parking pressure: blocks", show=False, control=False)
     surf_meta = json.loads((ROOT / "output" / "parking_surface.json").read_text())
-    surf_png = base64.b64encode((ROOT / "output" / "parking_surface.png").read_bytes()).decode()
     folium.raster_layers.ImageOverlay(
-        f"data:image/png;base64,{surf_png}", bounds=surf_meta["bounds"], opacity=1, interactive=False,
+        SURFACE_URL, bounds=surf_meta["bounds"], opacity=1, interactive=False,
         className="ov-surface", zindex=1).add_to(est_group)
     est = gpd.read_file(DATA / "parking_photo_estimate.geojson")
     est = est.dissolve(by="UNITDESC", aggfunc={"seg_spaces": "first", "vehicles": "first", "photos": "first",
@@ -1622,6 +1662,9 @@ def main(basemap="light", out=None):
         "Buying": [choro["Median home value"][0]] + ([choro[PPSF_LAYER][0]] if PPSF_LAYER in choro else [])
                   + [choro["Household income"][0], choro["Typical home value by ZIP"][0]],
     }
+    lazy = lazy_names([g for k in bucket_members if k != "Commute" for g in bucket_members[k]] + [est_blocks])
+    m.get_root().script.add_child(folium.Element(
+        LAZY_JS.replace("__MAP__", m.get_name()).replace("__LAZY__", json.dumps(lazy))))
     folium.plugins.GroupedLayerControl(groups=bucket_members, collapsed=False, exclusive_groups=False).add_to(m)
 
     for leg in legends:
@@ -1950,6 +1993,7 @@ def main(basemap="light", out=None):
     if t != "null":
         (Path(out or OUT).parent / "traffic_data.js").write_text(f"window.__trafficLoaded({t});\n")
     shrink_coordinates(Path(out or OUT))
+    split_lazy(Path(out or OUT), set(lazy))
     print(f"Saved {OUT}: {len(bg_geoms)} block groups, {len(zgeoms)} ZIPs, {len(choro)} color layers")
 
 

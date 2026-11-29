@@ -810,7 +810,11 @@ window.addEventListener('load', function() {
   var ISO_KEY = "workIsochrones_v2";   // v2: smoothed, clipped rings (older saved copies are ignored)
   var CUSTOM_BANDS = [20, 30, 40, 50, 60];   // the public routing server caps isochrones at 60 minutes
   // Drive from a moved pin: empty-road areas every 5 minutes, so traffic can be approximated by picking a shorter one
-  var DRIVE_STEP = 5, DRIVE_TIMES = [10, 15, 20, 25, 30, 35, 40, 45, 50, 55, 60];
+  // Two requests of 4 (server limit per request): every 5 minutes up to 30, then every 10
+  var DRIVE_TIMES = [10, 15, 20, 25, 30, 40, 50, 60];
+  function nearestDriveTime(e) {
+    return DRIVE_TIMES.reduce(function(a, b) { return Math.abs(b - e) < Math.abs(a - e) ? b : a; });
+  }
   try { localStorage.removeItem('workIsochrones'); } catch (e) {}
   var original = {bike: bikeGroup.getLayers().slice(), drive: driveGroup.getLayers().slice()};
   var modal = document.getElementById('work-modal');
@@ -829,8 +833,9 @@ window.addEventListener('load', function() {
   map.addControl(new WorkControl());
   var btn = document.getElementById('work-open');
   var calcBanner = L.DomUtil.create('div', 'calc-banner', map.getContainer());
-  var CALC_TEXT = {snap: 'Snapping to nearest road…', calc: 'Calculating commute times<small> · about 7 seconds</small>'};
-  // calculating('snap' | 'calc' | false): one status, centered on the map
+  var CALC_TEXT = {calc: 'Calculating drive times<small> · about 3 seconds</small>',
+                   bike: 'Adding bike times<small> · a few more seconds</small>'};
+  // calculating('calc' | 'bike' | false): one status, centered on the map
   function calculating(step) {
     if (step) calcBanner.innerHTML = '<span class="calc-spin"></span><span>' + CALC_TEXT[step] + '</span>';
     calcBanner.classList.toggle('on', !!step);
@@ -872,20 +877,6 @@ window.addEventListener('load', function() {
       return fetch('https://valhalla1.openstreetmap.de/' + path + '?json=' + encodeURIComponent(JSON.stringify(q)));
     });
   }
-  function snapToRoad(ll) {
-    var q = {locations: [{lat: ll.lat, lon: ll.lng}], costing: 'auto'};
-    return valhalla('locate', q)
-      .then(function(r) { return r.json(); })
-      .then(function(d) {
-        var best = null, bestD = Infinity;
-        ((d[0] && d[0].edges) || []).forEach(function(e) {   // edges are not sorted: take the closest
-          var dist = map.distance([e.correlated_lat, e.correlated_lon], ll);
-          if (dist < bestD) { bestD = dist; best = L.latLng(e.correlated_lat, e.correlated_lon); }
-        });
-        return best || ll;
-      })
-      .catch(function() { return ll; });
-  }
   function addressAt(ll) {
     var url = 'https://nominatim.openstreetmap.org/reverse?format=json&zoom=18&addressdetails=1&lat=' +
               ll.lat.toFixed(6) + '&lon=' + ll.lng.toFixed(6);
@@ -894,18 +885,17 @@ window.addEventListener('load', function() {
       .catch(function() { return 'Your work'; });
   }
   marker.on('dragstart', function() { marker.closeTooltip(); });
+  // Drop: calculate right away. The first ring answer also says where the pin meets the road, and the pin
+  // moves there; the address lookup (another server) runs alongside.
   marker.on('dragend', function() {
-    calculating('snap');
-    var snapped;
-    snapToRoad(marker.getLatLng())
-      .then(function(ll) {
-        snapped = ll; marker.setLatLng(ll);
-        recompute(ll.lat, ll.lng);             // the address lookup (another server) runs alongside
-        return addressAt(ll);
-      })
-      .then(function(label) {
-        setMarker(snapped.lat, snapped.lng, label);
-        localStorage.setItem(KEY, JSON.stringify({lat: snapped.lat, lon: snapped.lng, label: label}));
+    var ll = marker.getLatLng(), my = runId + 1, snapped = ll;
+    var label = addressAt(ll);
+    recompute(ll.lat, ll.lng, function(pt) { if (my === runId) { snapped = pt; marker.setLatLng(pt); } })
+      .then(function() { return label; })
+      .then(function(text) {
+        if (my !== runId) return;
+        setMarker(snapped.lat, snapped.lng, text);
+        localStorage.setItem(KEY, JSON.stringify({lat: snapped.lat, lon: snapped.lng, label: text}));
       });
   });
 
@@ -964,16 +954,22 @@ window.addEventListener('load', function() {
     });
   }
 
-  function fetchContours(costing, lat, lon, times) {
+  function fetchContours(costing, lat, lon, times, onSnap) {
     var q = {locations: [{lat: lat, lon: lon}], costing: costing,
-             contours: times.map(function(t) { return {time: t}; }), polygons: true,
+             contours: times.map(function(t) { return {time: t}; }), polygons: true, show_locations: !!onSnap,
              denoise: 0.5, generalize: 50};   // drop small islands; simplify edges (meters)
     return valhalla('isochrone', q)
       .then(function(r) { return r.json(); })
       .then(function(d) {
         if (d.error) throw new Error(d.error);
         var byMin = {};
-        d.features.forEach(function(f) { byMin[Math.round(f.properties.contour)] = f.geometry; });
+        d.features.forEach(function(f) {
+          if (f.properties.contour != null) byMin[Math.round(f.properties.contour)] = f.geometry;
+          else if (onSnap && f.properties.type === 'snapped') {     // where the pin meets the road
+            var c = f.geometry.coordinates[0];
+            onSnap(L.latLng(c[1], c[0]));
+          }
+        });
         return byMin;
       });
   }
@@ -981,12 +977,13 @@ window.addEventListener('load', function() {
   // Server limits: up to 4 contours per request, at most 1 request per second.
   // Each cumulative area is smoothed, clipped to land, and forced to contain the shorter areas;
   // each ring is then this area minus the previous one, so neighbors share exactly the same edge.
-  function computeMode(costing, lat, lon, times) {
+  function computeMode(costing, lat, lon, times, onSnap) {
     var all = {};
     var PC = window.polygonClipping;
     var asks = [];
     for (var i = 0; i < times.length; i += 4) {
-      asks.push(fetchContours(costing, lat, lon, times.slice(i, i + 4)).then(function(c) { Object.assign(all, c); }));
+      asks.push(fetchContours(costing, lat, lon, times.slice(i, i + 4), i === 0 ? onSnap : null)
+        .then(function(c) { Object.assign(all, c); }));
     }
     return Promise.all(asks)
       .then(function() {
@@ -1047,7 +1044,8 @@ window.addEventListener('load', function() {
       var b = byT[p.t];
       if (!b) return;
       var ring = b.coords;
-      if (prev && PC && prev.mins !== b.mins - DRIVE_STEP) {
+      var adjacent = prev && DRIVE_TIMES.indexOf(b.mins) - DRIVE_TIMES.indexOf(prev.mins) === 1;
+      if (prev && PC && !adjacent) {
         try { ring = PC.difference(b.area, prev.area); } catch (e) { ring = b.coords; }
       } else if (!prev && PC) {
         ring = b.area;
@@ -1061,11 +1059,14 @@ window.addEventListener('load', function() {
     return ringsFrom(res.drive, CUSTOM_BANDS.map(function(m) { return {mins: m, t: m}; }));
   }
   var customRes = null, approxCache = {};
-  function applyBands(res) {
+  function applyDrive(res) {
     customRes = res; approxCache = {};
-    drawBands(bikeGroup, 'Bike to work', res.bike);
     if (!TRAFFIC) { drawBands(driveGroup, 'Drive to work', freeRings(res)); setKeyBands(60); }
     trafficSync(false);
+  }
+  function applyBike(bands) {
+    drawBands(bikeGroup, 'Bike to work', bands);
+    if (window.restyleIsochrones) window.restyleIsochrones();
   }
   function restoreOriginal() {
     bikeGroup.clearLayers(); original.bike.forEach(function(l) { bikeGroup.addLayer(l); });
@@ -1152,8 +1153,8 @@ window.addEventListener('load', function() {
         if (st.none) picks = CUSTOM_BANDS.map(function(m) { return {mins: m, t: m}; });
         else TRAFFIC.minutes.forEach(function(m) {
           var e = TRAFFIC.equiv[st.dir][String(st.h)][String(m)];
-          var t = Math.max(DRIVE_TIMES[0], Math.round(e / DRIVE_STEP) * DRIVE_STEP);
-          if (e > DRIVE_TIMES[DRIVE_TIMES.length - 1] + DRIVE_STEP / 2 || t <= lastT) return;
+          var t = nearestDriveTime(e);
+          if (e > DRIVE_TIMES[DRIVE_TIMES.length - 1] + 2.5 || t <= lastT) return;
           picks.push({mins: m, t: t}); lastT = t;
         });
         approxCache[i] = ringsFrom(customRes.drive, picks);
@@ -1180,20 +1181,28 @@ window.addEventListener('load', function() {
 
 
   var runId = 0;   // a newer drop or address wins over an older calculation still in flight
-  function recompute(lat, lon) {
+  function recompute(lat, lon, onSnap) {
     var my = ++runId;
     calculating('calc');
     var res = {lat: lat, lon: lon};
-    // Both modes at once: requests are spaced by the scheduler, and one mode's shapes are processed
-    // while the other's answers are still on the way
-    return Promise.all([computeMode('auto', lat, lon, DRIVE_TIMES), computeMode('bicycle', lat, lon, CUSTOM_BANDS)])
-      .then(function(r) {
-        if (my !== runId) return;
-        res.drive = r[0]; res.bike = r[1];
-        applyBands(res);
-        btn.textContent = 'Change work location';
-        calculating(false);
-      })
+    // Drive first (the layer shown at start), drawn as soon as it is ready; bike follows in the background.
+    // Requests are spaced by the scheduler, so bike's are already on the way while drive's shapes are processed.
+    var driveDone = false, bikeDone = false;
+    var bikeOn = function() { return map.hasLayer(bikeGroup); };
+    var drive = computeMode('auto', lat, lon, DRIVE_TIMES, onSnap).then(function(d) {
+      if (my !== runId) return;
+      res.drive = d; driveDone = true;
+      applyDrive(res);
+      btn.textContent = 'Change work location';
+      calculating(bikeDone || !bikeOn() ? false : 'bike');
+    });
+    var bike = computeMode('bicycle', lat, lon, CUSTOM_BANDS).then(function(b) {
+      if (my !== runId) return;
+      bikeDone = true;
+      applyBike(b);
+      if (driveDone) calculating(false);
+    });
+    return Promise.all([drive, bike])
       .catch(function(err) {
         if (my !== runId) return;
         btn.textContent = 'Change work location';

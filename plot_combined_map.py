@@ -2007,7 +2007,10 @@ def main(basemap="light", out=None, extras=None):
             layers["rentsize"] = choro[RENT_SIZE_LAYER][0]
         if PPSF_LAYER in choro:
             layers["ppsf"] = choro[PPSF_LAYER][0]
+        layers["zrent"] = choro["Typical rent by ZIP"][0]
+        layers["zhome"] = choro["Typical home value by ZIP"][0]
         extras(m, {"marker": work_marker.get_name(), "layers": {k: g.get_name() for k, g in layers.items()},
+                   "parkingNames": [EST_LAYER, "Permit parking zones (RPZ)", PARK_LAYER],
                    "geo": {k: lazy_names([layers[k]]) for k in ("rent", "rentsize", "ppsf", "home", "income")
                            if k in layers}})
     Path(out or OUT).parent.mkdir(parents=True, exist_ok=True)

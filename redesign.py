@@ -141,6 +141,18 @@ RD_CSS = """
     background: #eef1f5; transition: background .15s, color .15s; }
   .rd-chip:hover { background: #e2e7ee; }
   .rd-chip.on { background: var(--c); color: #fff; }
+  .rd-chip { display: inline-flex; align-items: center; gap: 6px; }
+  .rd-chip .mk { flex: none; width: 11px; height: 11px; box-sizing: border-box; border: 1.5px solid #8794a3; background: #fff; }
+  .rd-chip.rad .mk { border-radius: 50%; }
+  .rd-chip.chk .mk { border-radius: 3px; position: relative; }
+  .rd-chip.on .mk { border-color: #fff; }
+  .rd-chip.rad.on .mk { background: #fff; box-shadow: inset 0 0 0 2.5px var(--c); }
+  .rd-chip.chk.on .mk { background: #fff; }
+  .rd-chip.chk.on .mk::after { content: ''; position: absolute; left: 2.5px; top: 0px; width: 3px; height: 6px;
+    border: solid var(--c); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+  input.rd-radio { -webkit-appearance: none; appearance: none; width: 13px; height: 13px; border-radius: 50%;
+    border: 1.5px solid #6b7684; background: #fff; vertical-align: -2px; margin: 0 2px 0 0; cursor: pointer; }
+  input.rd-radio:checked { border-color: #1d4f86; box-shadow: inset 0 0 0 2.5px #fff; background: #1d4f86; }
   .rd-foot { display: flex; justify-content: space-between; padding: 0 4px; }
   .rd-link { all: unset; cursor: pointer; font-size: 12px; color: #3b5168; padding: 3px 6px; border-radius: 6px;
     background: rgba(255,255,255,.85); }
@@ -267,22 +279,48 @@ window.addEventListener('load', function() {
     if (reduced) map.fitBounds(b, {padding: [8, 8]}); else map.flyToBounds(b, {padding: [8, 8], duration: 1.5});
     map.once('moveend', function() { map.options.zoomSnap = snap; });
   }
-  function show(key) {
-    Object.keys(CTX.layers).forEach(function(k) {
-      var l = L_(k);
-      if (k !== key && map.hasLayer(l)) { map.removeLayer(l); map.fire('overlayremove', {layer: l}); }
-    });
-    var l = L_(key);
-    if (l && !map.hasLayer(l)) { map.addLayer(l); map.fire('overlayadd', {layer: l}); }
-  }
+  // Layer rules: parking layers are checkboxes (any mix, on top of anything); every other layer is a
+  // radio button (turning one on turns the others off), in the cards and in the full layer list.
+  var CHECK = ['pressure', 'rpz', 'sdot'];
+  var RADIO = Object.keys(CTX.layers).filter(function(k) { return CHECK.indexOf(k) < 0; });
+  var isOn = function(k) { return !!L_(k) && map.hasLayer(L_(k)); };
+  function add(k) { var l = L_(k); if (l && !map.hasLayer(l)) { map.addLayer(l); map.fire('overlayadd', {layer: l}); } }
+  function drop(k) { var l = L_(k); if (l && map.hasLayer(l)) { map.removeLayer(l); map.fire('overlayremove', {layer: l}); } }
+  map.on('layeradd', function(e) {
+    var k = RADIO.filter(function(r) { return L_(r) === e.layer; })[0];
+    if (k) RADIO.forEach(function(o) { if (o !== k) drop(o); });
+  });
+  var renderSoon = null;
+  map.on('layeradd layerremove', function() { clearTimeout(renderSoon); renderSoon = setTimeout(function() { renderDock(); syncTimeline(); markRadios(); }, 30); });
+
   function setMode(m, opts) {
     opts = opts || {};
     state.mode = m;
-    if (opts.layer) MODES[m].pick = opts.layer;
-    show(MODES[m].pick);
+    if (opts.clean) CHECK.forEach(drop);
+    if (opts.layer && CHECK.indexOf(opts.layer) >= 0) { isOn(opts.layer) ? drop(opts.layer) : add(opts.layer); }
+    else if (opts.layer) { MODES[m].pick = opts.layer; add(opts.layer); }
+    else if (m === 'parking') {          // the parking view starts clean: no commute or cost colors under it
+      RADIO.forEach(drop);
+      if (!CHECK.some(isOn)) add('pressure');
+    } else if (!MODES[m].chips.some(function(c) { return isOn(c[0]); })) add(MODES[m].pick);
     if (opts.fly !== false) MODES[m].view();
     renderDock(); syncTimeline();
   }
+  function chipHtml(m, c) {
+    var chk = CHECK.indexOf(c[0]) >= 0;
+    return '<button class="rd-chip ' + (chk ? 'chk' : 'rad') + (isOn(c[0]) ? ' on' : '') + '" data-mode="' + m + '" data-layer="' + c[0] +
+      '" role="' + (chk ? 'checkbox' : 'radio') + '" aria-checked="' + isOn(c[0]) + '"><i class="mk"></i>' + c[1] + '</button>';
+  }
+  // The full layer list: round radio buttons for the non-parking layers
+  var CHECK_NAMES = CTX.parkingNames || [];
+  function markRadios() {        // Leaflet rebuilds the list on every change, so this runs after each one
+    document.querySelectorAll('.leaflet-control-layers label').forEach(function(lab) {
+      var c = lab.cloneNode(true); c.querySelectorAll('.lyr-info, .info-ico').forEach(function(n) { n.remove(); });
+      var inp = lab.querySelector('input');
+      if (inp && CHECK_NAMES.indexOf(c.textContent.trim()) < 0) inp.classList.add('rd-radio');
+    });
+  }
+  markRadios();
 
   var dock = document.createElement('div');
   dock.className = phone ? 'rd-sheet' : 'rd-dock';
@@ -301,9 +339,7 @@ window.addEventListener('load', function() {
       }).join('');
       var M = MODES[state.mode], row = dock.querySelector('.rd-chiprow');
       row.style.setProperty('--c', M.color);
-      row.innerHTML = M.chips.map(function(c) {
-        return '<button class="rd-chip' + (M.pick === c[0] ? ' on' : '') + '" data-mode="' + state.mode + '" data-layer="' + c[0] + '">' + c[1] + '</button>';
-      }).join('') + '<button class="rd-chip rd-tourlink">▶ Tour</button>';
+      row.innerHTML = M.chips.map(function(c) { return chipHtml(state.mode, c); }).join('') + '<button class="rd-chip rd-tourlink">▶ Tour</button>';
       refit();
       return;
     }
@@ -314,9 +350,7 @@ window.addEventListener('load', function() {
         '<div class="rd-card-top"><span class="rd-ico">' + ICONS[m] + '</span>' +
         '<span class="rd-txt"><b>' + M.title + '</b><small>' + M.hook + '</small></span></div>' +
         '<div class="rd-ramp" style="background:linear-gradient(90deg,' + RAMPS[m].join(',') + ')"></div>' +
-        '<div class="rd-chips">' + M.chips.map(function(c) {
-          return '<button class="rd-chip' + (on && M.pick === c[0] ? ' on' : '') + '" data-layer="' + c[0] + '">' + c[1] + '</button>';
-        }).join('') + '</div></div>';
+        '<div class="rd-chips">' + M.chips.map(function(c) { return chipHtml(m, c); }).join('') + '</div></div>';
     });
     var all = document.body.classList.contains('rd-all');
     h += '<div class="rd-foot"><button class="rd-link rd-alllink">' + (all ? '← Guided view' : 'All layers') + '</button>' +
@@ -327,7 +361,7 @@ window.addEventListener('load', function() {
     var chip = e.target.closest('.rd-chip[data-layer]'), card = e.target.closest('.rd-card, .rd-tab');
     if (e.target.closest('.rd-alllink')) { document.body.classList.toggle('rd-all'); renderDock(); return; }
     if (e.target.closest('.rd-tourlink')) { startTour(); return; }
-    if (chip) { var cm = chip.dataset.mode || card.dataset.mode; setMode(cm, {layer: chip.dataset.layer, fly: state.mode !== cm}); return; }
+    if (chip) { var cm = chip.dataset.mode; setMode(cm, {layer: chip.dataset.layer, fly: state.mode !== cm}); return; }
     if (card && card.dataset.mode !== state.mode) setMode(card.dataset.mode);
   });
   renderDock();
@@ -576,18 +610,18 @@ window.addEventListener('load', function() {
   var tourEl = null, step = 0;
   var STEPS = [
     {t: 'Where should you live?', p: 'If you work in South Lake Union, this map weighs three things for every block: the commute, the parking, and what space costs. A 30-second tour.',
-     run: function() { setMode('commute'); }},
+     run: function() { setMode('commute', {layer: 'drive', clean: true}); }},
     {t: 'Start at the office', p: 'Everything is measured from this pin. Drag it anywhere, or use Set work location, to make the map yours.',
      run: function() { closeCard(); fly([47.6215, -122.339], 13);
        setTimeout(function() { var el = window[CTX.marker]._icon; if (el) { el.classList.remove('rd-pulse'); void el.offsetWidth; el.classList.add('rd-pulse'); } }, 1500); }},
     {t: 'Rush hour shrinks the map', p: 'Each ring is 10 more minutes of driving. Watch the rings pull in at 8 am and 5 pm. Use the timeline below any time.',
-     run: function() { setMode('commute'); setTimeout(function() { play(1, indexOfHour('home', 17), null, 380); }, reduced ? 0 : 1600); }},
+     run: function() { setMode('commute', {layer: 'drive', clean: true}); setTimeout(function() { play(1, indexOfHour('home', 17), null, 380); }, reduced ? 0 : 1600); }},
     {t: 'Parking, block by block', p: 'Street photos counted the parked cars on every block. Darker means more cars per legal space. Red streets were packed in more than one photo.',
-     run: function() { stopPlay(); setMode('parking', {layer: 'pressure'}); }},
+     run: function() { stopPlay(); RADIO.forEach(drop); setMode('parking', {clean: true}); }},
     {t: 'What space really costs', p: 'Recent home sales, priced per square foot, so a cheap studio doesn’t look like a bargain next to a family house.',
-     run: function() { setMode('cost', {layer: 'ppsf'}); }},
+     run: function() { setMode('cost', {layer: 'ppsf', clean: true}); }},
     {t: 'Now pick a spot', p: 'Click anywhere on the map for a card with drive times by hour, bike time, parking and prices for that place.',
-     run: function() { setMode('commute'); }}
+     run: function() { setMode('commute', {layer: 'drive', clean: true}); }},
   ];
   function shouldTour() { try { return !localStorage.getItem('rd_tour_v1'); } catch (e) { return false; } }
   function renderTour() {

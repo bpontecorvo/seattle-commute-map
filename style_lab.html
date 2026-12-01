@@ -91,13 +91,13 @@ var PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>', PAUSE
 var THEMES = {
   light: {land: '#f3efe6', wood: '#e6ead9', park: '#e1e9d3', water: '#c6d8e3', waterLine: '#b3c9d6', building: '#e5dfd4',
     bld3d: '#dcd5c8', road: '#ffffff', roadCase: '#e2dccf', major: '#ffffff', majorCase: '#d9d0c0', motor: '#fdf7ec', motorCase: '#d6c7ad',
-    rail: '#c9c1b3', boundary: '#b9ad9a', city: '#2a241d', town: '#4a4036', district: '#7a6650', hood: '#4f4437', halo: 'rgba(243,239,230,.92)',
+    rail: '#c9c1b3', boundary: '#b9ad9a', shade: 'rgba(90,72,50,.55)', light: 'rgba(255,255,255,.5)', city: '#2a241d', town: '#4a4036', district: '#7a6650', hood: '#4f4437', halo: 'rgba(243,239,230,.92)',
     road_label: '#6e6457', water_label: '#5d7b8f', hoodLine: '#8c7a63', cityLine: '#8c7a63',
     rings: ['#0b1d51', '#1d3f8f', '#1f6bb0', '#1f9bc2', '#3fbdb5', '#86d4a8', '#c9e8a2', '#f1f7b5'], ringOp: 0.66,
     contour: '#0b1d3a', contourOp: 0.7, contourLabel: '#0b1d3a'},
   dark: {land: '#0e151d', wood: '#111c19', park: '#122019', water: '#081d2b', waterLine: '#0d2a3c', building: '#18222d',
     bld3d: '#1f2b38', road: '#1b2632', roadCase: '#1b2632', major: '#243241', majorCase: '#243241', motor: '#2e3e50', motorCase: '#2e3e50',
-    rail: '#223040', boundary: '#3a4a5c', city: '#f2f5f8', town: '#d5dee8', district: '#8ea3b8', hood: '#c3cfdb', halo: 'rgba(14,21,29,.9)',
+    rail: '#223040', boundary: '#3a4a5c', shade: 'rgba(0,0,0,.6)', light: 'rgba(120,150,185,.22)', city: '#f2f5f8', town: '#d5dee8', district: '#8ea3b8', hood: '#c3cfdb', halo: 'rgba(14,21,29,.9)',
     road_label: '#8193a6', water_label: '#5f86a3', hoodLine: '#5c7189', cityLine: '#6e8399',
     rings: ['#ffe08a', '#ffc35a', '#ff9e4a', '#f4734e', '#dc506a', '#b33c7f', '#823489', '#4f2e82'], ringOp: 0.62,
     contour: '#ffe9c2', contourOp: 0.5, contourLabel: '#ffe9c2'}
@@ -122,6 +122,7 @@ function paintFor(T) {       // layer id -> paint properties that change with th
     wood: {'fill-color': T.wood}, park: {'fill-color': T.park},
     water: {'fill-color': T.water}, waterway: {'line-color': T.waterLine},
     building: {'fill-color': T.building}, bld3d: {'fill-extrusion-color': T.bld3d},
+    hills: {'hillshade-shadow-color': T.shade, 'hillshade-highlight-color': T.light, 'hillshade-accent-color': T.shade},
     'road-minor-case': {'line-color': T.roadCase}, 'road-minor': {'line-color': T.road},
     'road-major-case': {'line-color': T.majorCase}, 'road-major': {'line-color': T.major},
     'road-motor-case': {'line-color': T.motorCase}, 'road-motor': {'line-color': T.motor},
@@ -148,11 +149,16 @@ function buildStyle() {
       omt: {type: 'vector', url: 'https://tiles.openfreemap.org/planet'},
       sat: {type: 'raster', tileSize: 256, maxzoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
             tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}']},
+      // Elevation (AWS open terrain tiles, from USGS and others): hills in the tilted parking view
+      dem: {type: 'raster-dem', encoding: 'terrarium', tileSize: 256, maxzoom: 14,
+            tiles: ['https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png'], attribution: 'Elevation: AWS Terrain Tiles (USGS)'},
+      demhs: {type: 'raster-dem', encoding: 'terrarium', tileSize: 256, maxzoom: 14,
+              tiles: ['https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png']},
       places: {type: 'geojson', data: LAB.places}, bounds: {type: 'geojson', data: LAB.bounds},
       fillA: {type: 'geojson', data: empty}, fillB: {type: 'geojson', data: empty},
       lineA: {type: 'geojson', data: empty}, lineB: {type: 'geojson', data: empty},
       ppsf: {type: 'geojson', data: window.__lab_ppsf, generateId: true},
-      surface: {type: 'image', url: 'parking_surface.png', coordinates: LAB.surface.corners},
+      surface: {type: 'raster', tiles: [new URL('surface/{z}/{x}/{y}.png', location.href).href.replace(/%7B/g, '{').replace(/%7D/g, '}')], tileSize: 256, minzoom: 9, maxzoom: 13},
       blocks: {type: 'geojson', data: empty}
     },
     layers: [
@@ -161,6 +167,7 @@ function buildStyle() {
       L({id: 'park', type: 'fill', source: OMT, 'source-layer': 'park', paint: {'fill-opacity': 0.8}}),
       L({id: 'water', type: 'fill', source: OMT, 'source-layer': 'water', filter: ['!=', ['get', 'brunnel'], 'tunnel']}),
       L({id: 'waterway', type: 'line', source: OMT, 'source-layer': 'waterway', minzoom: 11, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 16, 2]}}),
+      L({id: 'hills', type: 'hillshade', source: 'demhs', layout: {visibility: 'none'}, paint: {'hillshade-exaggeration': 0.45, 'hillshade-illumination-direction': 315}}),
       L({id: 'sat', type: 'raster', source: 'sat', layout: {visibility: 'none'}, paint: {'raster-saturation': -0.25, 'raster-brightness-max': 0.85}}),
       L({id: 'building', type: 'fill', source: OMT, 'source-layer': 'building', minzoom: 14, paint: {'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 1]}}),
       // Data under the roads, so the street grid reads through the colors
@@ -180,9 +187,9 @@ function buildStyle() {
       L({id: 'road-motor', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 6, filter: ['==', ['get', 'class'], 'motorway'], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(2)}}),
       L({id: 'boundary', type: 'line', source: OMT, 'source-layer': 'boundary', filter: ['<=', ['coalesce', ['get', 'admin_level'], 99], 4], paint: {'line-width': 1, 'line-dasharray': [4, 2]}}),
       // Parking block lines: on top of the roads they describe
-      L({id: 'blocks', type: 'line', source: 'blocks', minzoom: 13.5, layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
+      L({id: 'blocks', type: 'line', source: 'blocks', minzoom: 12.8, layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
         'line-color': ['case', ['get', 'full'], '#e3001b', ['interpolate', ['linear'], ['get', 't'], 0, LAB.surface.stops[0], 0.25, LAB.surface.stops[1], 0.5, LAB.surface.stops[2], 0.75, LAB.surface.stops[3], 1, LAB.surface.stops[4]]],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 1, 15, 2.6, 16, 3.5, 18, 7], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.2, 1]}}),
+        'line-width': ['interpolate', ['linear'], ['zoom'], 12.8, 0.8, 14, 1.8, 15, 2.6, 16, 3.5, 18, 7], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 12.8, 0, 13.4, 1]}}),
       L({id: 'bld3d', type: 'fill-extrusion', source: OMT, 'source-layer': 'building', minzoom: 14, layout: {visibility: 'none'}, paint: {
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
         'fill-extrusion-opacity': 0.82}}),
@@ -275,7 +282,8 @@ function setMode(m) {
   setRingOpacity();
   document.getElementById('tl').classList.toggle('hide', m !== 'commute');
   map.setLayoutProperty('ppsf', 'visibility', m === 'cost' ? 'visible' : 'none');
-  ['surface', 'blocks', 'bld3d'].forEach(function(id) { map.setLayoutProperty(id, 'visibility', m === 'parking' ? 'visible' : 'none'); });
+  ['surface', 'blocks', 'bld3d', 'hills'].forEach(function(id) { map.setLayoutProperty(id, 'visibility', m === 'parking' ? 'visible' : 'none'); });
+  map.setTerrain(m === 'parking' ? {source: 'dem', exaggeration: 2.2} : null);
   if (m === 'parking' && !blocksLoaded) {
     blocksLoaded = true;
     var s = document.createElement('script'); s.src = 'parking.js';
@@ -314,17 +322,17 @@ function helicopter() {
   stopHeli();
   heli = {};
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  map.flyTo({center: HELI_PATH[0], zoom: 14.9, pitch: 56, bearing: 80, duration: reduced ? 0 : 3200, essential: true});
+  map.flyTo({center: HELI_PATH[0], zoom: 14.1, pitch: 52, bearing: 80, duration: reduced ? 0 : 3200, essential: true});
   heli.wait = setTimeout(function() {
     if (!heli || reduced) return;
-    var t0 = performance.now(), D = 34000;
+    var t0 = performance.now(), D = 24000;
     (function frame(now) {
       if (!heli) return;
       var u = Math.min(1, (now - t0) / D), e = u * u * (3 - 2 * u);          // ease in and out
       map.jumpTo({center: along(HELI_PATH, e),
                   bearing: 80 + 28 * Math.sin(u * Math.PI * 1.4) + 45 * u,     // slow bank, like circling a story
-                  pitch: 56 + 4 * Math.sin(u * Math.PI * 3),
-                  zoom: 14.9 + 0.25 * Math.sin(u * Math.PI * 2)});
+                  pitch: 52 + 4 * Math.sin(u * Math.PI * 3),
+                  zoom: 14.1 + 0.2 * Math.sin(u * Math.PI * 2)});
       if (u < 1) heli.raf = requestAnimationFrame(frame); else heli = null;
     })(t0);
   }, reduced ? 0 : 3300);

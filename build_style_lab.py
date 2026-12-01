@@ -87,6 +87,39 @@ def parking():
         "corners": [[lon0, lat1], [lon1, lat1], [lon1, lat0], [lon0, lat0]], "stops": meta["stops"]}
 
 
+def surface_tiles(out, zooms=range(9, 14)):
+    """Cut the parking surface (one Web Mercator image) into XYZ map tiles, so it drapes over terrain."""
+    import math
+    from PIL import Image
+    meta = json.loads((ROOT / "output" / "parking_surface.json").read_text())
+    img = Image.open(ROOT / "output" / "parking_surface.png").convert("RGBA")
+    (lat0, lon0), (lat1, lon1) = meta["bounds"]
+    def merc(lat, lon):          # world fraction 0..1
+        x = (lon + 180) / 360
+        y = (1 - math.log(math.tan(math.radians(lat)) + 1 / math.cos(math.radians(lat))) / math.pi) / 2
+        return x, y
+    x0, y0 = merc(lat1, lon0)    # top-left of the image
+    x1, y1 = merc(lat0, lon1)    # bottom-right
+    W, H = img.size
+    shutil.rmtree(out, ignore_errors=True)
+    n = 0
+    for z in zooms:
+        N = 2 ** z
+        for tx in range(int(x0 * N), int(x1 * N) + 1):
+            for ty in range(int(y0 * N), int(y1 * N) + 1):
+                # this tile's corners in image pixels
+                px0, py0 = (tx / N - x0) / (x1 - x0) * W, (ty / N - y0) / (y1 - y0) * H
+                px1, py1 = ((tx + 1) / N - x0) / (x1 - x0) * W, ((ty + 1) / N - y0) / (y1 - y0) * H
+                tile = img.transform((256, 256), Image.Transform.EXTENT, (px0, py0, px1, py1), Image.Resampling.BILINEAR)
+                if tile.getextrema()[3][1] == 0:
+                    continue                      # fully transparent: skip
+                p = out / str(z) / str(tx)
+                p.mkdir(parents=True, exist_ok=True)
+                tile.save(p / f"{ty}.png", optimize=True)
+                n += 1
+    return n
+
+
 def places():
     pts = [{"type": "Feature", "properties": {"name": n, "z": z, "k": k},
             "geometry": {"type": "Point", "coordinates": [lon, lat]}} for lat, lon, n, z, k in pcm.place_labels()]
@@ -104,6 +137,7 @@ def main():
     lines, surf = parking()
     (OUT / "parking.js").write_text("window.__lab_parking = " + json.dumps(lines, separators=(",", ":")) + ";\n")
     shutil.copy(ROOT / "output" / "parking_surface.png", OUT / "parking_surface.png")
+    print(f"surface tiles: {surface_tiles(OUT / 'surface')}")
     for f in ("maplibre-gl.js", "maplibre-gl.css"):          # hosted with the page, not from a CDN
         shutil.copy(ROOT / "vendor" / f, OUT / f)
     pl, bl = places()

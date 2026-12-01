@@ -104,6 +104,8 @@ def main():
     lines, surf = parking()
     (OUT / "parking.js").write_text("window.__lab_parking = " + json.dumps(lines, separators=(",", ":")) + ";\n")
     shutil.copy(ROOT / "output" / "parking_surface.png", OUT / "parking_surface.png")
+    for f in ("maplibre-gl.js", "maplibre-gl.css"):          # hosted with the page, not from a CDN
+        shutil.copy(ROOT / "vendor" / f, OUT / f)
     pl, bl = places()
     labels = {"places": pl, "bounds": bl, "surface": surf, "dest": [pcm.DEST[1], pcm.DEST[0]],
               "cividis": pcm.CIVIDIS_5, "ppsf_breaks": [350, 450, 550, 700]}

@@ -5,8 +5,8 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex">
 <title>Style lab · Seattle Commute Map</title>
-<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
-<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<link rel="stylesheet" href="maplibre-gl.css">
+<script src="maplibre-gl.js"></script>
 <style>
   :root { --ui: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
   html, body { margin: 0; height: 100%; }
@@ -66,7 +66,11 @@
 <script src="ppsf.js"></script>
 <script>
 function status(msg, cls) { var el = document.getElementById('status'); el.textContent = msg; el.className = 'status ' + (cls || ''); }
-window.addEventListener('error', function(e) { status('Error: ' + e.message, 'bad'); });
+window.addEventListener('error', function(e) {
+  if (window.__labReady) return;           // after a good start, ignore errors from browser extensions
+  status(e.message === 'Script error.' ? 'A script from another site failed (an extension or shield may be blocking it).'
+         : 'Error: ' + e.message + (e.filename ? ' (' + e.filename.split('/').pop() + ':' + e.lineno + ')' : ''), 'bad');
+});
 (function() {
   var c = document.createElement('canvas'), gl = null;
   try { gl = c.getContext('webgl2') || c.getContext('webgl'); } catch (e) {}
@@ -194,7 +198,8 @@ function buildStyle() {
   };
 }
 
-if (!window.__lab_traffic || !window.__lab_ppsf) status('Map data did not load. Reload the page.', 'bad');
+if (!window.maplibregl) status('The map engine did not load. Reload the page.', 'bad');
+else if (!window.__lab_traffic || !window.__lab_ppsf) status('Map data did not load. Reload the page.', 'bad');
 var map = new maplibregl.Map({container: 'map', style: buildStyle(), center: LAB.dest, zoom: 8.6, attributionControl: false, maxPitch: 70});
 map.addControl(new maplibregl.AttributionControl({compact: true, customAttribution: '© OpenStreetMap contributors · OpenFreeMap · Data: SDOT, Census, King County, Mapillary, TomTom'}));
 map.on('error', function(e) { status('Map error: ' + ((e.error && e.error.message) || 'unknown'), 'bad'); });

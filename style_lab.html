@@ -18,6 +18,9 @@
   .lab { top: 12px; left: 12px; padding: 12px 14px; width: 250px; }
   .lab h1 { margin: 0 0 2px; font-size: 15px; letter-spacing: -.01em; }
   .lab .sub { font-size: 11.5px; opacity: .7; margin-bottom: 10px; }
+  .status { font-size: 11.5px; padding: 5px 8px; border-radius: 7px; background: #fff4d6; color: #6b4c00; margin-bottom: 4px; }
+  .status.ok { background: #e3f4ea; color: #1d6b4f; }
+  .status.bad { background: #fde2e2; color: #8c1d1d; }
   .lab .row { display: flex; gap: 4px; margin: 6px 0; }
   .lab .lbl { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; opacity: .65; margin-top: 10px; }
   .seg { all: unset; cursor: pointer; flex: 1; text-align: center; font-size: 12.5px; padding: 6px 4px; border-radius: 8px;
@@ -47,6 +50,7 @@
 <div class="panel lab">
   <h1>Style lab</h1>
   <div class="sub">MapLibre prototype: the look only, not the full app</div>
+  <div class="status" id="status">Loading map data…</div>
   <div class="lbl">Theme</div>
   <div class="row" id="themes"><button class="seg on" data-t="light">Paper</button><button class="seg" data-t="dark">Night</button><button class="seg" data-t="sat">Satellite</button></div>
   <div class="lbl">View</div>
@@ -61,6 +65,13 @@
 <script src="traffic.js"></script>
 <script src="ppsf.js"></script>
 <script>
+function status(msg, cls) { var el = document.getElementById('status'); el.textContent = msg; el.className = 'status ' + (cls || ''); }
+window.addEventListener('error', function(e) { status('Error: ' + e.message, 'bad'); });
+(function() {
+  var c = document.createElement('canvas'), gl = null;
+  try { gl = c.getContext('webgl2') || c.getContext('webgl'); } catch (e) {}
+  if (!gl) status('This browser has WebGL turned off, which the new map needs. Try Chrome or Safari, or turn on hardware acceleration.', 'bad');
+})();
 var LAB = __LABELS__;
 var TR = window.__lab_traffic;
 var PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>', PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
@@ -183,8 +194,10 @@ function buildStyle() {
   };
 }
 
+if (!window.__lab_traffic || !window.__lab_ppsf) status('Map data did not load. Reload the page.', 'bad');
 var map = new maplibregl.Map({container: 'map', style: buildStyle(), center: LAB.dest, zoom: 8.6, attributionControl: false, maxPitch: 70});
 map.addControl(new maplibregl.AttributionControl({compact: true, customAttribution: '© OpenStreetMap contributors · OpenFreeMap · Data: SDOT, Census, King County, Mapillary, TomTom'}));
+map.on('error', function(e) { status('Map error: ' + ((e.error && e.error.message) || 'unknown'), 'bad'); });
 map.addControl(new maplibregl.NavigationControl({visualizePitch: true}), 'top-right');
 new maplibregl.Marker({color: '#14212f'}).setLngLat(LAB.dest).addTo(map);
 
@@ -282,6 +295,7 @@ map.on('load', function() {
   var start = 0; TR.stops.forEach(function(s, i) { if (s.key === 'to8') start = i; });
   showStop(start);
   window.__labReady = true;
+  status('Ready · ' + (navigator.userAgent.match(/(Chrome|Firefox|Safari|Edg)\/[\d.]+/) || ['browser'])[0], 'ok');
 });
 </script>
 </body>

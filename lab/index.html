@@ -41,6 +41,11 @@
   .stat { text-align: right; } .stat b { display: block; font-size: 24px; color: #a8283c; letter-spacing: -.03em; }
   body.dark .stat b { color: #ff8a6b; }
   .stat small { font-size: 10px; opacity: .7; }
+  .heli-btn { all: unset; cursor: pointer; position: absolute; z-index: 5; left: 50%; bottom: 40px; transform: translateX(-50%);
+    padding: 10px 18px; font: 600 13.5px var(--ui); display: none; }
+  .heli-btn.show { display: block; }
+  .heli-btn { background: rgba(17,25,36,.88); color: #ffe9c2; border-radius: 999px; }
+  body:not(.dark) .heli-btn { background: rgba(255,255,255,.95); color: #14212f; }
   .maplibregl-popup-content { font: 12.5px var(--ui); border-radius: 10px; padding: 8px 11px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
   .maplibregl-ctrl-attrib { font: 10.5px var(--ui); }
 </style>
@@ -52,10 +57,11 @@
   <div class="sub">MapLibre prototype: the look only, not the full app</div>
   <div class="status" id="status">Loading map data…</div>
   <div class="lbl">Theme</div>
-  <div class="row" id="themes"><button class="seg on" data-t="light">Paper</button><button class="seg" data-t="dark">Night</button><button class="seg" data-t="sat">Satellite</button></div>
+  <div class="row" id="themes"><button class="seg" data-t="light">Paper</button><button class="seg on" data-t="dark">Night</button><button class="seg" data-t="sat">Satellite</button></div>
   <div class="lbl">View</div>
   <div class="row" id="modes"><button class="seg on" data-m="commute">Commute</button><button class="seg" data-m="parking">Parking</button><button class="seg" data-m="cost">Cost</button></div>
 </div>
+<button class="panel heli-btn" id="heli">▶ Helicopter fly-over</button>
 <div class="panel tl" id="tl">
   <button class="play" id="play"></button>
   <div class="now"><small id="dir"></small><b id="time"></b></div>
@@ -87,8 +93,8 @@ var THEMES = {
     bld3d: '#dcd5c8', road: '#ffffff', roadCase: '#e2dccf', major: '#ffffff', majorCase: '#d9d0c0', motor: '#fdf7ec', motorCase: '#d6c7ad',
     rail: '#c9c1b3', boundary: '#b9ad9a', city: '#2a241d', town: '#4a4036', district: '#7a6650', hood: '#4f4437', halo: 'rgba(243,239,230,.92)',
     road_label: '#6e6457', water_label: '#5d7b8f', hoodLine: '#8c7a63', cityLine: '#8c7a63',
-    rings: ['#08306b', '#08519c', '#2171b5', '#4292c6', '#6baed6', '#9ecae1', '#c6dbef', '#deebf7'], ringOp: 0.58,
-    contour: '#123456', contourOp: 0.55, contourLabel: '#0e2a47'},
+    rings: ['#0b1d51', '#1d3f8f', '#1f6bb0', '#1f9bc2', '#3fbdb5', '#86d4a8', '#c9e8a2', '#f1f7b5'], ringOp: 0.66,
+    contour: '#0b1d3a', contourOp: 0.7, contourLabel: '#0b1d3a'},
   dark: {land: '#0e151d', wood: '#111c19', park: '#122019', water: '#081d2b', waterLine: '#0d2a3c', building: '#18222d',
     bld3d: '#1f2b38', road: '#1b2632', roadCase: '#1b2632', major: '#243241', majorCase: '#243241', motor: '#2e3e50', motorCase: '#2e3e50',
     rail: '#223040', boundary: '#3a4a5c', city: '#f2f5f8', town: '#d5dee8', district: '#8ea3b8', hood: '#c3cfdb', halo: 'rgba(14,21,29,.9)',
@@ -98,7 +104,8 @@ var THEMES = {
 };
 THEMES.sat = Object.assign({}, THEMES.dark, {city: '#ffffff', town: '#ffffff', district: '#e8eef5', hood: '#ffffff', halo: 'rgba(0,0,0,.75)',
   rings: THEMES.dark.rings, ringOp: 0.5, contour: '#ffffff', contourOp: 0.7, contourLabel: '#ffffff'});
-var theme = 'light';
+var theme = 'dark';
+document.body.classList.add('dark');
 
 function ringColor(T) {
   var e = ['match', ['get', 'm']];
@@ -276,7 +283,9 @@ function setMode(m) {
     document.head.appendChild(s);
   }
   if (m === 'commute') map.flyTo({center: LAB.dest, zoom: 8.6, pitch: 0, bearing: 0, duration: 1800});
-  if (m === 'parking') map.flyTo({center: [-122.3215, 47.6185], zoom: 15.4, pitch: 58, bearing: -28, duration: 2600});
+  stopHeli();
+  document.getElementById('heli').classList.toggle('show', m === 'parking');
+  if (m === 'parking') helicopter();
   if (m === 'cost') map.flyTo({center: [-122.27, 47.62], zoom: 10.6, pitch: 0, bearing: 0, duration: 1800});
 }
 document.getElementById('modes').onclick = function(e) { var b = e.target.closest('.seg'); if (b) setMode(b.dataset.m); };
@@ -285,6 +294,43 @@ document.getElementById('themes').onclick = function(e) {
   document.querySelectorAll('#themes .seg').forEach(function(x) { x.classList.toggle('on', x === b); });
   applyTheme(b.dataset.t);
 };
+
+// ---------------- Helicopter fly-over: Ballard Ave, down Leary Way, into Fremont ----------------
+var HELI_PATH = [[-122.3870, 47.6690], [-122.3834, 47.6670], [-122.3760, 47.6633], [-122.3662, 47.6592],
+                 [-122.3575, 47.6548], [-122.3500, 47.6512]];
+var heli = null;
+function stopHeli() { if (heli) { cancelAnimationFrame(heli.raf); clearTimeout(heli.wait); heli = null; } }
+function along(path, f) {           // point at fraction f of the path's length
+  var segs = [], total = 0;
+  for (var i = 1; i < path.length; i++) { var d = Math.hypot(path[i][0] - path[i - 1][0], (path[i][1] - path[i - 1][1]) * 1.48); segs.push(d); total += d; }
+  var want = f * total;
+  for (var j = 0; j < segs.length; j++) {
+    if (want <= segs[j] || j === segs.length - 1) { var u = segs[j] ? Math.min(1, want / segs[j]) : 0;
+      return [path[j][0] + (path[j + 1][0] - path[j][0]) * u, path[j][1] + (path[j + 1][1] - path[j][1]) * u]; }
+    want -= segs[j];
+  }
+}
+function helicopter() {
+  stopHeli();
+  heli = {};
+  var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  map.flyTo({center: HELI_PATH[0], zoom: 16.3, pitch: 62, bearing: 95, duration: reduced ? 0 : 3200, essential: true});
+  heli.wait = setTimeout(function() {
+    if (!heli || reduced) return;
+    var t0 = performance.now(), D = 24000;
+    (function frame(now) {
+      if (!heli) return;
+      var u = Math.min(1, (now - t0) / D), e = u * u * (3 - 2 * u);          // ease in and out
+      map.jumpTo({center: along(HELI_PATH, e),
+                  bearing: 95 + 32 * Math.sin(u * Math.PI * 1.6) + 25 * u,     // slow bank, like circling a story
+                  pitch: 62 + 5 * Math.sin(u * Math.PI * 3),
+                  zoom: 16.3 + 0.35 * Math.sin(u * Math.PI * 2)});
+      if (u < 1) heli.raf = requestAnimationFrame(frame); else heli = null;
+    })(t0);
+  }, reduced ? 0 : 3300);
+}
+['mousedown', 'touchstart', 'wheel'].forEach(function(ev) { map.getCanvasContainer().addEventListener(ev, stopHeli, {passive: true}); });
+document.getElementById('heli').onclick = helicopter;
 
 // Price hover: outline the block group, show the number
 var pop = new maplibregl.Popup({closeButton: false, closeOnClick: false, offset: 12});

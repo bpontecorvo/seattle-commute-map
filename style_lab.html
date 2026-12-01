@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<title>Style lab · Seattle Commute Map</title>
+<link rel="stylesheet" href="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.css">
+<script src="https://unpkg.com/maplibre-gl@4.7.1/dist/maplibre-gl.js"></script>
+<style>
+  :root { --ui: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif; }
+  html, body { margin: 0; height: 100%; }
+  #map { position: absolute; inset: 0; }
+  body { font-family: var(--ui); }
+  .panel { position: absolute; z-index: 5; background: rgba(255,255,255,.94); border-radius: 14px;
+    box-shadow: 0 2px 6px rgba(20,33,47,.10), 0 10px 30px rgba(20,33,47,.16); backdrop-filter: blur(8px); -webkit-backdrop-filter: blur(8px); }
+  body.dark .panel { background: rgba(17,25,36,.88); color: #e6edf5; box-shadow: 0 10px 30px rgba(0,0,0,.45); }
+  .lab { top: 12px; left: 12px; padding: 12px 14px; width: 250px; }
+  .lab h1 { margin: 0 0 2px; font-size: 15px; letter-spacing: -.01em; }
+  .lab .sub { font-size: 11.5px; opacity: .7; margin-bottom: 10px; }
+  .lab .row { display: flex; gap: 4px; margin: 6px 0; }
+  .lab .lbl { font-size: 10.5px; letter-spacing: .08em; text-transform: uppercase; opacity: .65; margin-top: 10px; }
+  .seg { all: unset; cursor: pointer; flex: 1; text-align: center; font-size: 12.5px; padding: 6px 4px; border-radius: 8px;
+    background: rgba(127,140,155,.14); }
+  .seg.on { background: #1d4f86; color: #fff; }
+  body.dark .seg.on { background: #ffc55a; color: #1b1405; }
+  .tl { left: 50%; bottom: 40px; transform: translateX(-50%); width: min(640px, calc(100% - 40px)); padding: 12px 16px;
+    display: grid; grid-template-columns: auto 120px 1fr 96px; gap: 14px; align-items: center; }
+  .tl.hide { display: none; }
+  .play { all: unset; cursor: pointer; width: 40px; height: 40px; border-radius: 50%; background: #1d4f86; color: #fff;
+    display: grid; place-items: center; }
+  body.dark .play { background: #ffc55a; color: #1b1405; }
+  .play svg { width: 17px; height: 17px; fill: currentColor; }
+  .now small { display: block; font-size: 11px; opacity: .7; }
+  .now b { display: block; font-size: 22px; letter-spacing: -.02em; font-variant-numeric: tabular-nums; }
+  .tl input { width: 100%; accent-color: #1d4f86; }
+  body.dark .tl input { accent-color: #ffc55a; }
+  .stat { text-align: right; } .stat b { display: block; font-size: 24px; color: #a8283c; letter-spacing: -.03em; }
+  body.dark .stat b { color: #ff8a6b; }
+  .stat small { font-size: 10px; opacity: .7; }
+  .maplibregl-popup-content { font: 12.5px var(--ui); border-radius: 10px; padding: 8px 11px; box-shadow: 0 6px 20px rgba(0,0,0,.18); }
+  .maplibregl-ctrl-attrib { font: 10.5px var(--ui); }
+</style>
+</head>
+<body>
+<div id="map"></div>
+<div class="panel lab">
+  <h1>Style lab</h1>
+  <div class="sub">MapLibre prototype: the look only, not the full app</div>
+  <div class="lbl">Theme</div>
+  <div class="row" id="themes"><button class="seg on" data-t="light">Paper</button><button class="seg" data-t="dark">Night</button><button class="seg" data-t="sat">Satellite</button></div>
+  <div class="lbl">View</div>
+  <div class="row" id="modes"><button class="seg on" data-m="commute">Commute</button><button class="seg" data-m="parking">Parking</button><button class="seg" data-m="cost">Cost</button></div>
+</div>
+<div class="panel tl" id="tl">
+  <button class="play" id="play"></button>
+  <div class="now"><small id="dir"></small><b id="time"></b></div>
+  <input type="range" id="range" min="1" step="1">
+  <div class="stat"><b id="pct"></b><small id="pcts"></small></div>
+</div>
+<script src="traffic.js"></script>
+<script src="ppsf.js"></script>
+<script>
+var LAB = __LABELS__;
+var TR = window.__lab_traffic;
+var PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>', PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
+
+// ---------------- Themes ----------------
+// Every basemap color lives here, so a theme is just a different column.
+var THEMES = {
+  light: {land: '#f3efe6', wood: '#e6ead9', park: '#e1e9d3', water: '#c6d8e3', waterLine: '#b3c9d6', building: '#e5dfd4',
+    bld3d: '#dcd5c8', road: '#ffffff', roadCase: '#e2dccf', major: '#ffffff', majorCase: '#d9d0c0', motor: '#fdf7ec', motorCase: '#d6c7ad',
+    rail: '#c9c1b3', boundary: '#b9ad9a', city: '#2a241d', town: '#4a4036', district: '#7a6650', hood: '#4f4437', halo: 'rgba(243,239,230,.92)',
+    road_label: '#6e6457', water_label: '#5d7b8f', hoodLine: '#8c7a63', cityLine: '#8c7a63',
+    rings: ['#08306b', '#08519c', '#2171b5', '#4292c6', '#6baed6', '#9ecae1', '#c6dbef', '#deebf7'], ringOp: 0.58,
+    contour: '#123456', contourOp: 0.55, contourLabel: '#0e2a47'},
+  dark: {land: '#0e151d', wood: '#111c19', park: '#122019', water: '#081d2b', waterLine: '#0d2a3c', building: '#18222d',
+    bld3d: '#1f2b38', road: '#1b2632', roadCase: '#1b2632', major: '#243241', majorCase: '#243241', motor: '#2e3e50', motorCase: '#2e3e50',
+    rail: '#223040', boundary: '#3a4a5c', city: '#f2f5f8', town: '#d5dee8', district: '#8ea3b8', hood: '#c3cfdb', halo: 'rgba(14,21,29,.9)',
+    road_label: '#8193a6', water_label: '#5f86a3', hoodLine: '#5c7189', cityLine: '#6e8399',
+    rings: ['#ffe08a', '#ffc35a', '#ff9e4a', '#f4734e', '#dc506a', '#b33c7f', '#823489', '#4f2e82'], ringOp: 0.62,
+    contour: '#ffe9c2', contourOp: 0.5, contourLabel: '#ffe9c2'}
+};
+THEMES.sat = Object.assign({}, THEMES.dark, {city: '#ffffff', town: '#ffffff', district: '#e8eef5', hood: '#ffffff', halo: 'rgba(0,0,0,.75)',
+  rings: THEMES.dark.rings, ringOp: 0.5, contour: '#ffffff', contourOp: 0.7, contourLabel: '#ffffff'});
+var theme = 'light';
+
+function ringColor(T) {
+  var e = ['match', ['get', 'm']];
+  [20, 30, 40, 50, 60, 70, 80, 90].forEach(function(m, i) { e.push(m, T.rings[i]); });
+  e.push('#888'); return e;
+}
+
+// ---------------- Style ----------------
+var OMT = 'omt', F = {r: ['Noto Sans Regular'], b: ['Noto Sans Bold'], i: ['Noto Sans Italic']};
+function roadWidth(base) { return ['interpolate', ['exponential', 1.6], ['zoom'], 8, base * 0.25, 12, base, 16, base * 5, 19, base * 16]; }
+function paintFor(T) {       // layer id -> paint properties that change with the theme
+  return {
+    background: {'background-color': T.land},
+    wood: {'fill-color': T.wood}, park: {'fill-color': T.park},
+    water: {'fill-color': T.water}, waterway: {'line-color': T.waterLine},
+    building: {'fill-color': T.building}, bld3d: {'fill-extrusion-color': T.bld3d},
+    'road-minor-case': {'line-color': T.roadCase}, 'road-minor': {'line-color': T.road},
+    'road-major-case': {'line-color': T.majorCase}, 'road-major': {'line-color': T.major},
+    'road-motor-case': {'line-color': T.motorCase}, 'road-motor': {'line-color': T.motor},
+    rail: {'line-color': T.rail}, boundary: {'line-color': T.boundary},
+    'bl-city': {'line-color': T.cityLine}, 'bl-district': {'line-color': T.hoodLine}, 'bl-hood': {'line-color': T.hoodLine},
+    'road-label': {'text-color': T.road_label, 'text-halo-color': T.halo},
+    'water-label': {'text-color': T.water_label, 'text-halo-color': T.halo},
+    'pl-city': {'text-color': T.city, 'text-halo-color': T.halo}, 'pl-town': {'text-color': T.town, 'text-halo-color': T.halo},
+    'pl-district': {'text-color': T.district, 'text-halo-color': T.halo}, 'pl-hood': {'text-color': T.hood, 'text-halo-color': T.halo},
+    ringsA: {'fill-color': ringColor(T)}, ringsB: {'fill-color': ringColor(T)},
+    contourA: {'line-color': T.contour}, contourB: {'line-color': T.contour},
+    'contour-labelA': {'text-color': T.contourLabel, 'text-halo-color': T.halo},
+    'contour-labelB': {'text-color': T.contourLabel, 'text-halo-color': T.halo}
+  };
+}
+function buildStyle() {
+  var T = THEMES[theme], P = paintFor(T);
+  function L(o) { o.paint = Object.assign({}, o.paint || {}, P[o.id] || {}); return o; }
+  var empty = {type: 'FeatureCollection', features: []};
+  return {
+    version: 8,
+    glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf',
+    sources: {
+      omt: {type: 'vector', url: 'https://tiles.openfreemap.org/planet'},
+      sat: {type: 'raster', tileSize: 256, maxzoom: 19, attribution: 'Imagery © Esri, Maxar, Earthstar Geographics',
+            tiles: ['https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}']},
+      places: {type: 'geojson', data: LAB.places}, bounds: {type: 'geojson', data: LAB.bounds},
+      fillA: {type: 'geojson', data: empty}, fillB: {type: 'geojson', data: empty},
+      lineA: {type: 'geojson', data: empty}, lineB: {type: 'geojson', data: empty},
+      ppsf: {type: 'geojson', data: window.__lab_ppsf, generateId: true},
+      surface: {type: 'image', url: 'parking_surface.png', coordinates: LAB.surface.corners},
+      blocks: {type: 'geojson', data: empty}
+    },
+    layers: [
+      L({id: 'background', type: 'background'}),
+      L({id: 'wood', type: 'fill', source: OMT, 'source-layer': 'landcover', filter: ['in', ['get', 'class'], ['literal', ['wood', 'forest']]], paint: {'fill-opacity': 0.7}}),
+      L({id: 'park', type: 'fill', source: OMT, 'source-layer': 'park', paint: {'fill-opacity': 0.8}}),
+      L({id: 'water', type: 'fill', source: OMT, 'source-layer': 'water', filter: ['!=', ['get', 'brunnel'], 'tunnel']}),
+      L({id: 'waterway', type: 'line', source: OMT, 'source-layer': 'waterway', minzoom: 11, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 16, 2]}}),
+      L({id: 'sat', type: 'raster', source: 'sat', layout: {visibility: 'none'}, paint: {'raster-saturation': -0.25, 'raster-brightness-max': 0.85}}),
+      L({id: 'building', type: 'fill', source: OMT, 'source-layer': 'building', minzoom: 14, paint: {'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 1]}}),
+      // Data under the roads, so the street grid reads through the colors
+      L({id: 'ppsf', type: 'fill', source: 'ppsf', layout: {visibility: 'none'}, paint: {
+        'fill-color': ['step', ['get', 'v'], LAB.cividis[0], LAB.ppsf_breaks[0], LAB.cividis[1], LAB.ppsf_breaks[1], LAB.cividis[2],
+                       LAB.ppsf_breaks[2], LAB.cividis[3], LAB.ppsf_breaks[3], LAB.cividis[4]],
+        'fill-opacity': 0.78}}),
+      L({id: 'ringsA', type: 'fill', source: 'fillA', paint: {'fill-opacity': 0, 'fill-opacity-transition': {duration: 450}}}),
+      L({id: 'ringsB', type: 'fill', source: 'fillB', paint: {'fill-opacity': 0, 'fill-opacity-transition': {duration: 450}}}),
+      L({id: 'surface', type: 'raster', source: 'surface', layout: {visibility: 'none'}, paint: {'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, 0.85, 16, 0.4], 'raster-fade-duration': 0, 'raster-resampling': 'linear'}}),
+      L({id: 'rail', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 12, filter: ['==', ['get', 'class'], 'rail'], paint: {'line-width': 1, 'line-dasharray': [3, 3]}}),
+      L({id: 'road-minor-case', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 13, filter: ['in', ['get', 'class'], ['literal', ['minor', 'service', 'tertiary']]], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(1.3), 'line-opacity': 0.9}}),
+      L({id: 'road-minor', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 12, filter: ['in', ['get', 'class'], ['literal', ['minor', 'service', 'tertiary']]], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(0.9), 'line-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0.4, 14, 1]}}),
+      L({id: 'road-major-case', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 10, filter: ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'trunk']]], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(2.1)}}),
+      L({id: 'road-major', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 9, filter: ['in', ['get', 'class'], ['literal', ['primary', 'secondary', 'trunk']]], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(1.5)}}),
+      L({id: 'road-motor-case', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 8, filter: ['==', ['get', 'class'], 'motorway'], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(2.8)}}),
+      L({id: 'road-motor', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 6, filter: ['==', ['get', 'class'], 'motorway'], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(2)}}),
+      L({id: 'boundary', type: 'line', source: OMT, 'source-layer': 'boundary', filter: ['<=', ['coalesce', ['get', 'admin_level'], 99], 4], paint: {'line-width': 1, 'line-dasharray': [4, 2]}}),
+      // Parking block lines: on top of the roads they describe
+      L({id: 'blocks', type: 'line', source: 'blocks', minzoom: 14.5, layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
+        'line-color': ['case', ['get', 'full'], '#e3001b', ['interpolate', ['linear'], ['get', 't'], 0, LAB.surface.stops[0], 0.25, LAB.surface.stops[1], 0.5, LAB.surface.stops[2], 0.75, LAB.surface.stops[3], 1, LAB.surface.stops[4]]],
+        'line-width': ['interpolate', ['linear'], ['zoom'], 14.5, 1.5, 16, 3.5, 18, 7], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0, 15, 1]}}),
+      L({id: 'bld3d', type: 'fill-extrusion', source: OMT, 'source-layer': 'building', minzoom: 14, layout: {visibility: 'none'}, paint: {
+        'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
+        'fill-extrusion-opacity': 0.82}}),
+      // Contour lines with their minutes written along them
+      L({id: 'contourA', type: 'line', source: 'lineA', layout: {'line-join': 'round'}, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.7, 12, 1.4], 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
+      L({id: 'contourB', type: 'line', source: 'lineB', layout: {'line-join': 'round'}, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.7, 12, 1.4], 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
+      L({id: 'bl-city', type: 'line', source: 'bounds', minzoom: 9, filter: ['==', ['get', 'k'], 'city'], paint: {'line-width': 0.9, 'line-dasharray': [3, 2], 'line-opacity': 0.55}}),
+      L({id: 'bl-district', type: 'line', source: 'bounds', minzoom: 11, filter: ['==', ['get', 'k'], 'district'], paint: {'line-width': 1, 'line-opacity': 0.45}}),
+      L({id: 'bl-hood', type: 'line', source: 'bounds', minzoom: 12.5, filter: ['==', ['get', 'k'], 'hood'], paint: {'line-width': 0.7, 'line-dasharray': [1, 2], 'line-opacity': 0.5}}),
+      L({id: 'water-label', type: 'symbol', source: OMT, 'source-layer': 'water_name', minzoom: 9, layout: {'text-field': ['get', 'name:en'], 'text-font': F.i, 'text-size': 12, 'text-letter-spacing': 0.08}, paint: {'text-halo-width': 1}}),
+      L({id: 'road-label', type: 'symbol', source: OMT, 'source-layer': 'transportation_name', minzoom: 15, layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': F.r, 'text-size': ['interpolate', ['linear'], ['zoom'], 15, 10, 18, 13]}, paint: {'text-halo-width': 1.4}}),
+      L({id: 'contour-labelA', type: 'symbol', source: 'lineA', layout: {'symbol-placement': 'line', 'symbol-spacing': 380, 'text-field': ['concat', ['to-string', ['get', 'm']], ' min'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 12, 12], 'text-letter-spacing': 0.04, 'text-max-angle': 30}, paint: {'text-halo-width': 1.6, 'text-opacity': 0, 'text-opacity-transition': {duration: 450}}}),
+      L({id: 'contour-labelB', type: 'symbol', source: 'lineB', layout: {'symbol-placement': 'line', 'symbol-spacing': 380, 'text-field': ['concat', ['to-string', ['get', 'm']], ' min'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 12, 12], 'text-letter-spacing': 0.04, 'text-max-angle': 30}, paint: {'text-halo-width': 1.6, 'text-opacity': 0, 'text-opacity-transition': {duration: 450}}}),
+      // Place names: our own list, most important first
+      L({id: 'pl-hood', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'hood'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['get', 'name'], 'text-font': F.r, 'text-size': 11.5, 'text-max-width': 7, 'text-padding': 4}, paint: {'text-halo-width': 1.4}}),
+      L({id: 'pl-district', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'district'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['upcase', ['get', 'name']], 'text-font': F.b, 'text-size': 10.5, 'text-letter-spacing': 0.18, 'text-max-width': 9, 'text-padding': 6}, paint: {'text-halo-width': 1.4}}),
+      L({id: 'pl-town', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'town'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['get', 'name'], 'text-font': F.r, 'text-size': 12, 'text-padding': 4}, paint: {'text-halo-width': 1.4}}),
+      L({id: 'pl-city', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'city'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['get', 'name'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 12, 12, 15], 'text-letter-spacing': 0.02, 'text-padding': 6}, paint: {'text-halo-width': 1.6}})
+    ]
+  };
+}
+
+var map = new maplibregl.Map({container: 'map', style: buildStyle(), center: LAB.dest, zoom: 8.6, attributionControl: false, maxPitch: 70});
+map.addControl(new maplibregl.AttributionControl({compact: true, customAttribution: '© OpenStreetMap contributors · OpenFreeMap · Data: SDOT, Census, King County, Mapillary, TomTom'}));
+map.addControl(new maplibregl.NavigationControl({visualizePitch: true}), 'top-right');
+new maplibregl.Marker({color: '#14212f'}).setLngLat(LAB.dest).addTo(map);
+
+function applyTheme(t) {
+  theme = t;
+  document.body.classList.toggle('dark', t !== 'light');
+  var P = paintFor(THEMES[t]);
+  Object.keys(P).forEach(function(id) { if (map.getLayer(id)) Object.keys(P[id]).forEach(function(k) { map.setPaintProperty(id, k, P[id][k]); }); });
+  var sat = t === 'sat';
+  map.setLayoutProperty('sat', 'visibility', sat ? 'visible' : 'none');
+  ['road-minor-case', 'road-minor', 'road-major-case', 'building', 'water'].forEach(function(id) {
+    map.setLayoutProperty(id, 'visibility', sat ? 'none' : 'visible'); });
+  map.setPaintProperty('road-major', 'line-opacity', sat ? 0.25 : 1);
+  map.setPaintProperty('road-motor', 'line-opacity', sat ? 0.35 : 1);
+  map.setPaintProperty('road-motor-case', 'line-opacity', sat ? 0 : 1);
+  setRingOpacity();
+}
+
+// ---------------- Rings: crossfade between hours ----------------
+var cur = 'A', stopIdx = 0, showingRings = true;
+function setRingOpacity() {
+  var T = THEMES[theme], other = cur === 'A' ? 'B' : 'A', on = showingRings;
+  map.setPaintProperty('rings' + cur, 'fill-opacity', on ? T.ringOp : 0);
+  map.setPaintProperty('contour' + cur, 'line-opacity', on ? T.contourOp : 0);
+  map.setPaintProperty('contour-label' + cur, 'text-opacity', on ? 1 : 0);
+  map.setPaintProperty('rings' + other, 'fill-opacity', 0);
+  map.setPaintProperty('contour' + other, 'line-opacity', 0);
+  map.setPaintProperty('contour-label' + other, 'text-opacity', 0);
+}
+function showStop(i) {
+  stopIdx = i;
+  var st = TR.stops[i], nxt = cur === 'A' ? 'B' : 'A';
+  map.getSource('fill' + nxt).setData(TR.fills[st.key]);
+  map.getSource('line' + nxt).setData(TR.lines[st.key]);
+  cur = nxt;
+  setRingOpacity();
+  var fmt = function(h) { return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); };
+  document.getElementById('time').textContent = st.none ? 'Empty roads' : fmt(st.h);
+  document.getElementById('dir').textContent = st.none ? 'No traffic' : st.dir === 'to' ? 'Arriving at work by' : 'Leaving work at';
+  var s = TR.stats[st.dir + st.h];
+  document.getElementById('pct').textContent = st.none || !s ? '' : (s.pct < 0 ? '−' : '+') + Math.abs(s.pct) + '%';
+  document.getElementById('pcts').textContent = st.none || !s ? '' : 'area within 30 min vs. empty roads';
+  document.getElementById('range').value = String(i);
+}
+var timer = null, playBtn = document.getElementById('play');
+playBtn.innerHTML = PLAY;
+function stop() { clearInterval(timer); timer = null; playBtn.innerHTML = PLAY; }
+playBtn.onclick = function() {
+  if (timer) return stop();
+  var i = stopIdx >= TR.stops.length - 1 ? 1 : stopIdx;
+  playBtn.innerHTML = PAUSE;
+  timer = setInterval(function() { if (i >= TR.stops.length - 1) return stop(); showStop(++i); }, 750);
+};
+var range = document.getElementById('range');
+range.max = String(TR.stops.length - 1);
+range.oninput = function() { stop(); showStop(+range.value); };
+
+// ---------------- Modes ----------------
+var blocksLoaded = false;
+function setMode(m) {
+  document.querySelectorAll('#modes .seg').forEach(function(b) { b.classList.toggle('on', b.dataset.m === m); });
+  showingRings = m === 'commute';
+  setRingOpacity();
+  document.getElementById('tl').classList.toggle('hide', m !== 'commute');
+  map.setLayoutProperty('ppsf', 'visibility', m === 'cost' ? 'visible' : 'none');
+  ['surface', 'blocks', 'bld3d'].forEach(function(id) { map.setLayoutProperty(id, 'visibility', m === 'parking' ? 'visible' : 'none'); });
+  if (m === 'parking' && !blocksLoaded) {
+    blocksLoaded = true;
+    var s = document.createElement('script'); s.src = 'parking.js';
+    s.onload = function() { map.getSource('blocks').setData(window.__lab_parking); };
+    document.head.appendChild(s);
+  }
+  if (m === 'commute') map.flyTo({center: LAB.dest, zoom: 8.6, pitch: 0, bearing: 0, duration: 1800});
+  if (m === 'parking') map.flyTo({center: [-122.3215, 47.6185], zoom: 15.4, pitch: 58, bearing: -28, duration: 2600});
+  if (m === 'cost') map.flyTo({center: [-122.27, 47.62], zoom: 10.6, pitch: 0, bearing: 0, duration: 1800});
+}
+document.getElementById('modes').onclick = function(e) { var b = e.target.closest('.seg'); if (b) setMode(b.dataset.m); };
+document.getElementById('themes').onclick = function(e) {
+  var b = e.target.closest('.seg'); if (!b) return;
+  document.querySelectorAll('#themes .seg').forEach(function(x) { x.classList.toggle('on', x === b); });
+  applyTheme(b.dataset.t);
+};
+
+// Price hover: outline the block group, show the number
+var pop = new maplibregl.Popup({closeButton: false, closeOnClick: false, offset: 12});
+map.on('mousemove', 'ppsf', function(e) {
+  var p = e.features[0].properties;
+  map.getCanvas().style.cursor = 'pointer';
+  pop.setLngLat(e.lngLat).setHTML('<b>$' + p.v + '</b> per sq ft' + (p.near === 'true' || p.near === true ? ' <span style="opacity:.6">(nearby sales)</span>' : '') +
+    '<br><span style="opacity:.7">' + p.n + ' recent sales</span>').addTo(map);
+});
+map.on('mouseleave', 'ppsf', function() { map.getCanvas().style.cursor = ''; pop.remove(); });
+
+map.on('load', function() {
+  var start = 0; TR.stops.forEach(function(s, i) { if (s.key === 'to8') start = i; });
+  showStop(start);
+  window.__labReady = true;
+});
+</script>
+</body>
+</html>

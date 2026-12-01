@@ -288,26 +288,42 @@ var THEMES = {
     shade: 'rgba(90,72,50,.55)', light: 'rgba(255,255,255,.5)',
     city: '#2a241d', town: '#4a4036', district: '#7a6650', hood: '#4f4437', halo: 'rgba(243,239,230,.92)', road_label: '#6e6457', water_label: '#5d7b8f',
     hoodLine: '#8c7a63', cityLine: '#8c7a63', areaLine: 'rgba(255,255,255,.55)', areaHover: '#14212f',
-    rings: ['#0b1d51', '#1d3f8f', '#1f6bb0', '#1f9bc2', '#3fbdb5', '#86d4a8', '#c9e8a2', '#f1f7b5'], ringOp: 0.66,
-    contour: '#0b1d3a', contourOp: 0.7, contourLabel: '#0b1d3a', choroOp: 0.74},
+    rings: ['#0b1d51', '#1d3f8f', '#1f6bb0', '#1f9bc2', '#3fbdb5', '#86d4a8', '#c9e8a2', '#f1f7b5'], ringOp: 0.56,
+    contour: '#0b1d3a', contourOp: 0.7, contourLabel: '#0b1d3a', choroOp: 0.74, glowOp: 0, glow: '#ffffff', haloBlur: 0, relief: 0.22,
+    shield: '#ffffff', shieldLine: '#b7aa94', shieldText: '#3b3328'},
   dark: {land: '#0e151d', wood: '#111c19', park: '#122019', water: '#081d2b', waterLine: '#0d2a3c', building: '#18222d', bld3d: '#1f2b38',
     road: '#1b2632', roadCase: '#1b2632', major: '#243241', majorCase: '#243241', motor: '#2e3e50', motorCase: '#2e3e50', rail: '#223040', boundary: '#3a4a5c',
     shade: 'rgba(0,0,0,.6)', light: 'rgba(120,150,185,.22)',
     city: '#f2f5f8', town: '#d5dee8', district: '#8ea3b8', hood: '#c3cfdb', halo: 'rgba(14,21,29,.9)', road_label: '#8193a6', water_label: '#5f86a3',
     hoodLine: '#5c7189', cityLine: '#6e8399', areaLine: 'rgba(14,21,29,.6)', areaHover: '#ffe9c2',
     rings: ['#ffe08a', '#ffc35a', '#ff9e4a', '#f4734e', '#dc506a', '#b33c7f', '#823489', '#4f2e82'], ringOp: 0.62,
-    contour: '#ffe9c2', contourOp: 0.5, contourLabel: '#ffe9c2', choroOp: 0.78}
+    contour: '#ffe9c2', contourOp: 0.55, contourLabel: '#ffe9c2', choroOp: 0.8, glowOp: 0.35, glow: '#ffb347', haloBlur: 0.8, relief: 0.32,
+    shield: '#24344a', shieldLine: '#4a6380', shieldText: '#e6eef6'}
 };
 THEMES.sat = Object.assign({}, THEMES.dark, {city: '#ffffff', town: '#ffffff', district: '#e8eef5', hood: '#ffffff', halo: 'rgba(0,0,0,.75)',
   ringOp: 0.5, contour: '#ffffff', contourOp: 0.7, contourLabel: '#ffffff', choroOp: 0.7});
-var theme = 'dark';
+var theme = 'dark', state = {mode: 'commute', all: false};
 try { var savedTheme = localStorage.getItem('theme_v1'); if (THEMES[savedTheme]) theme = savedTheme; } catch (e) {}
 var MINS = [20, 30, 40, 50, 60, 70, 80, 90];
 function ringColor(T) { var e = ['match', ['get', 'm']]; MINS.forEach(function(m, i) { e.push(m, T.rings[i]); }); e.push('#888'); return e; }
+var PALETTES = {
+  cost:   {dark: ['#1b2a4e', '#235b7f', '#2a8f92', '#7cc68e', '#f4e37a'], light: ['#f7f0dc', '#f0cc85', '#e39456', '#bd5a3f', '#7a2d3a']},
+  income: {dark: ['#2b1d5e', '#3a53a0', '#2a8fa0', '#5cc68a', '#dcee6e'], light: ['#eef7ea', '#b8e0b1', '#6fbf8c', '#2c8b78', '#0f5c60']},
+  pct:    {dark: ['#3a1d42', '#6d2c5d', '#a8456c', '#dc736b', '#f7b97c'], light: ['#fdf0e3', '#f9cca5', '#f29d6d', '#d8623f', '#9a3324']}};
+var FAMILY = {rent: 'cost', rentsize: 'cost', ppsf: 'cost', home: 'cost', zrent: 'cost', zhome: 'cost', income: 'income', renters: 'pct'};
+function palette(k) { return PALETTES[FAMILY[k]][theme === 'light' ? 'light' : 'dark']; }
+function choroColor(k) {
+  var P = palette(k), L = CFG.legends[k];
+  if (L.type === 'gradient') { var e = ['interpolate', ['linear'], ['get', 't']]; P.forEach(function(c, i) { e.push(i / (P.length - 1), c); }); return e; }
+  var n = L.items.length, m = ['match', ['get', 'k']];
+  for (var i = 0; i < n; i++) m.push(i, P[Math.round(i * (P.length - 1) / Math.max(1, n - 1))]);
+  m.push(P[0]); return m;
+}
 var CHORO = ['rent', 'rentsize', 'ppsf', 'home', 'income', 'renters', 'zrent', 'zhome'].filter(function(k) { return CFG.legends[k]; });
 
 // ---------------- Style ----------------
-var OMT = 'omt', F = {r: ['Noto Sans Regular'], b: ['Noto Sans Bold'], i: ['Noto Sans Italic']};
+var OMT = 'omt', F = {r: ['Metropolis Regular'], m: ['Metropolis Medium'], s: ['Metropolis Semi Bold'], b: ['Metropolis Bold'],
+         x: ['Metropolis Extra Bold'], i: ['Open Sans Italic'], is: ['Open Sans Semibold Italic']};
 var EMPTY = {type: 'FeatureCollection', features: []};
 function roadWidth(base) { return ['interpolate', ['exponential', 1.6], ['zoom'], 8, base * 0.25, 12, base, 16, base * 5, 19, base * 16]; }
 function hoverW(a, b) { return ['case', ['boolean', ['feature-state', 'hover'], false], b, a]; }
@@ -326,10 +342,15 @@ function paintFor(T) {
     ringsA: {'fill-color': ringColor(T)}, ringsB: {'fill-color': ringColor(T)}, 'bike-fill': {'fill-color': ringColor(T), 'fill-opacity': T.ringOp},
     contourA: {'line-color': T.contour}, contourB: {'line-color': T.contour}, 'bike-line': {'line-color': T.contour, 'line-opacity': T.contourOp},
     'contour-labelA': {'text-color': T.contourLabel, 'text-halo-color': T.halo}, 'contour-labelB': {'text-color': T.contourLabel, 'text-halo-color': T.halo},
-    'bike-label': {'text-color': T.contourLabel, 'text-halo-color': T.halo}
+    'bike-label': {'text-color': T.contourLabel, 'text-halo-color': T.halo},
+    glowA: {'line-color': T.glow}, glowB: {'line-color': T.glow},
+    shields: {'text-color': T.shieldText}
   };
+  ['pl-city', 'pl-town', 'pl-district', 'pl-hood', 'road-label', 'water-label', 'contour-labelA', 'contour-labelB', 'bike-label'].forEach(function(id) {
+    P[id] = Object.assign(P[id] || {}, {'text-halo-blur': T.haloBlur}); });
+  P.hills = Object.assign(P.hills, {'hillshade-exaggeration': state.mode === 'parking' ? 0.5 : T.relief});
   CHORO.forEach(function(k) {
-    P[k + '-fill'] = {'fill-opacity': T.choroOp};
+    P[k + '-fill'] = {'fill-opacity': T.choroOp, 'fill-color': choroColor(k)};
     P[k + '-line'] = {'line-color': ['case', ['boolean', ['feature-state', 'hover'], false], T.areaHover, T.areaLine]};
   });
   return P;
@@ -354,14 +375,14 @@ function buildStyle() {
   var V = {visibility: 'none'};
   var choroLayers = [];
   CHORO.forEach(function(k) {
-    choroLayers.push(L({id: k + '-fill', type: 'fill', source: k, layout: V, paint: {'fill-color': ['get', 'c']}}));
+    choroLayers.push(L({id: k + '-fill', type: 'fill', source: k, layout: V}));
     choroLayers.push(L({id: k + '-hatch', type: 'fill', source: k, layout: V, filter: ['==', ['get', 'h'], 1], paint: {'fill-pattern': 'hatch'}}));
     choroLayers.push(L({id: k + '-line', type: 'line', source: k, layout: V, paint: {'line-width': hoverW(0.35, 2.4)}}));
   });
   var lineLabel = function(id, src, extra) {
     return L(Object.assign({id: id, type: 'symbol', source: src, layout: {visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 380,
-      'text-field': ['concat', ['to-string', ['get', 'm']], ' min'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 12, 12],
-      'text-letter-spacing': 0.04, 'text-max-angle': 30}, paint: {'text-halo-width': 1.6}}, extra || {}));
+      'text-field': ['concat', ['to-string', ['get', 'm']], ' min'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10.5, 12, 12.5],
+      'text-letter-spacing': 0.06, 'text-max-angle': 28}, paint: {'text-halo-width': 1.6}}, extra || {}));
   };
   var contourW = ['interpolate', ['linear'], ['zoom'], 8, 0.7, 12, 1.4];
   var layers = [
@@ -370,7 +391,7 @@ function buildStyle() {
     L({id: 'park', type: 'fill', source: OMT, 'source-layer': 'park', paint: {'fill-opacity': 0.8}}),
     L({id: 'water', type: 'fill', source: OMT, 'source-layer': 'water', filter: ['!=', ['get', 'brunnel'], 'tunnel']}),
     L({id: 'waterway', type: 'line', source: OMT, 'source-layer': 'waterway', minzoom: 11, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 11, 0.6, 16, 2]}}),
-    L({id: 'hills', type: 'hillshade', source: 'demhs', layout: V, paint: {'hillshade-exaggeration': 0.45, 'hillshade-illumination-direction': 315}}),
+    L({id: 'hills', type: 'hillshade', source: 'demhs', paint: {'hillshade-illumination-direction': 315}}),
     L({id: 'sat', type: 'raster', source: 'sat', layout: V, paint: {'raster-saturation': -0.25, 'raster-brightness-max': 0.85}}),
     L({id: 'building', type: 'fill', source: OMT, 'source-layer': 'building', minzoom: 14, paint: {'fill-opacity': ['interpolate', ['linear'], ['zoom'], 14, 0, 15, 1]}})
   ].concat(choroLayers).concat([
@@ -389,30 +410,47 @@ function buildStyle() {
     L({id: 'boundary', type: 'line', source: OMT, 'source-layer': 'boundary', filter: ['<=', ['coalesce', ['get', 'admin_level'], 99], 4], paint: {'line-width': 1, 'line-dasharray': [4, 2]}}),
     L({id: 'rpz-line', type: 'line', source: 'rpz', layout: V, paint: {'line-color': '#9b59b6', 'line-width': 1.6}}),
     L({id: 'sdot', type: 'line', source: 'sdot', layout: {visibility: 'none', 'line-cap': 'round'}, paint: {'line-color': ['get', 'c'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 2, 16, 5, 18, 9]}}),
-    L({id: 'blocks', type: 'line', source: 'blocks', minzoom: 12.8, filter: ['==', ['get', 'full'], 0], layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
-      'line-color': ['get', 'c'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12.8, 0.8, 14, 1.8, 15, 2.6, 16, 3.5, 18, 7],
-      'line-opacity': ['interpolate', ['linear'], ['zoom'], 12.8, 0, 13.4, 1]}}),
+    L({id: 'blocks', type: 'line', source: 'blocks', minzoom: 12, filter: ['==', ['get', 'full'], 0], layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
+      'line-color': ['get', 'c'], 'line-width': ['interpolate', ['linear'], ['zoom'], 12, 0.5, 13, 0.9, 14, 1.8, 15, 2.6, 16, 3.5, 18, 7],
+      'line-opacity': ['interpolate', ['linear'], ['zoom'], 12, 0, 12.5, 0.9]}}),
     L({id: 'blocks-full', type: 'line', source: 'blocks', minzoom: 10, filter: ['==', ['get', 'full'], 1], layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
       'line-color': '#e3001b', 'line-width': ['interpolate', ['linear'], ['zoom'], 10, 1.5, 14, 3, 16, 5, 18, 8]}}),
     L({id: 'bld3d', type: 'fill-extrusion', source: OMT, 'source-layer': 'building', minzoom: 14, layout: V, paint: {
       'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0], 'fill-extrusion-opacity': 0.82}}),
+    L({id: 'glowA', type: 'line', source: 'lineA', layout: {'line-join': 'round'}, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 6], 'line-blur': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 5], 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
+    L({id: 'glowB', type: 'line', source: 'lineB', layout: {'line-join': 'round'}, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 6], 'line-blur': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 5], 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'contourA', type: 'line', source: 'lineA', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'contourB', type: 'line', source: 'lineB', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'bike-line', type: 'line', source: 'bikeLines', layout: {visibility: 'none', 'line-join': 'round'}, paint: {'line-width': contourW}}),
     L({id: 'bl-city', type: 'line', source: 'bounds', minzoom: 9, filter: ['==', ['get', 'k'], 'city'], paint: {'line-width': 0.9, 'line-dasharray': [3, 2], 'line-opacity': 0.55}}),
     L({id: 'bl-district', type: 'line', source: 'bounds', minzoom: 11, filter: ['==', ['get', 'k'], 'district'], paint: {'line-width': 1, 'line-opacity': 0.45}}),
     L({id: 'bl-hood', type: 'line', source: 'bounds', minzoom: 12.5, filter: ['==', ['get', 'k'], 'hood'], paint: {'line-width': 0.7, 'line-dasharray': [1, 2], 'line-opacity': 0.5}}),
-    L({id: 'water-label', type: 'symbol', source: OMT, 'source-layer': 'water_name', minzoom: 9, layout: {'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']], 'text-font': F.i, 'text-size': 12, 'text-letter-spacing': 0.08}, paint: {'text-halo-width': 1}}),
-    L({id: 'road-label', type: 'symbol', source: OMT, 'source-layer': 'transportation_name', minzoom: 15, layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': F.r, 'text-size': ['interpolate', ['linear'], ['zoom'], 15, 10, 18, 13]}, paint: {'text-halo-width': 1.4}}),
+    L({id: 'water-label', type: 'symbol', source: OMT, 'source-layer': 'water_name', minzoom: 8, layout: {'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']], 'text-font': F.i,
+      'text-size': ['interpolate', ['linear'], ['zoom'], 8, 11, 12, 13.5, 16, 15], 'text-letter-spacing': 0.16, 'text-max-width': 6}, paint: {'text-halo-width': 1}}),
+    L({id: 'road-label', type: 'symbol', source: OMT, 'source-layer': 'transportation_name', minzoom: 15, layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': F.m, 'text-size': ['interpolate', ['linear'], ['zoom'], 15, 10.5, 18, 13.5], 'text-letter-spacing': 0.02}, paint: {'text-halo-width': 1.5}}),
+    // Highway shields: I-5, I-90, SR 520 ... (orientation at regional zooms)
+    L({id: 'shields', type: 'symbol', source: OMT, 'source-layer': 'transportation_name', minzoom: 8, maxzoom: 15.5,
+      filter: ['all', ['in', ['get', 'class'], ['literal', ['motorway', 'trunk']]], ['has', 'ref'], ['<=', ['coalesce', ['get', 'ref_length'], 9], 4]], layout: {
+      'symbol-placement': 'line', 'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 8, 260, 13, 520], 'text-rotation-alignment': 'viewport', 'icon-rotation-alignment': 'viewport',
+      'text-field': ['case', ['==', ['get', 'network'], 'us-interstate'], ['concat', 'I-', ['get', 'ref']], ['==', ['get', 'network'], 'us-highway'], ['concat', 'US ', ['get', 'ref']], ['concat', 'SR ', ['get', 'ref']]],
+      'text-font': F.b, 'text-size': 10, 'text-letter-spacing': 0.03, 'icon-image': 'shield', 'icon-text-fit': 'both', 'icon-text-fit-padding': [2, 5, 2, 5], 'text-padding': 30}}),
     lineLabel('contour-labelA', 'lineA', {paint: {'text-halo-width': 1.6, 'text-opacity': 0, 'text-opacity-transition': {duration: 450}}}),
     lineLabel('contour-labelB', 'lineB', {paint: {'text-halo-width': 1.6, 'text-opacity': 0, 'text-opacity-transition': {duration: 450}}}),
     lineLabel('bike-label', 'bikeLines'),
-    L({id: 'pl-hood', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'hood'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['get', 'name'], 'text-font': F.r, 'text-size': 11.5, 'text-max-width': 7, 'text-padding': 4}, paint: {'text-halo-width': 1.4}}),
-    L({id: 'pl-district', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'district'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['upcase', ['get', 'name']], 'text-font': F.b, 'text-size': 10.5, 'text-letter-spacing': 0.18, 'text-max-width': 9, 'text-padding': 6}, paint: {'text-halo-width': 1.4}}),
-    L({id: 'pl-town', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'town'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['get', 'name'], 'text-font': F.r, 'text-size': 12, 'text-padding': 4}, paint: {'text-halo-width': 1.4}}),
-    L({id: 'pl-city', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'city'], ['<=', ['get', 'z'], ['zoom']]], layout: {'text-field': ['get', 'name'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 12, 12, 15], 'text-letter-spacing': 0.02, 'text-padding': 6}, paint: {'text-halo-width': 1.6}})
+    L({id: 'pl-hood', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'hood'], ['<=', ['get', 'z'], ['zoom']]], layout: {
+      'text-field': ['get', 'name'], 'text-font': F.m, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 16, 13.5], 'text-max-width': 8,
+      'text-padding': 5, 'text-letter-spacing': 0.01, 'symbol-sort-key': ['get', 'r']}, paint: {'text-halo-width': 1.5}}),
+    L({id: 'pl-district', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'district'], ['<=', ['get', 'z'], ['zoom']]], layout: {
+      'text-field': ['upcase', ['get', 'name']], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 11, 9.5, 14, 11.5],
+      'text-letter-spacing': 0.24, 'text-max-width': 10, 'text-padding': 8, 'symbol-sort-key': ['get', 'r']}, paint: {'text-halo-width': 1.5}}),
+    L({id: 'pl-town', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'town'], ['<=', ['get', 'z'], ['zoom']]], layout: {
+      'text-field': ['get', 'name'], 'text-font': F.s, 'text-size': ['interpolate', ['linear'], ['zoom'], 10, 11.5, 14, 13.5], 'text-padding': 5,
+      'symbol-sort-key': ['get', 'r']}, paint: {'text-halo-width': 1.5}}),
+    L({id: 'pl-city', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'city'], ['<=', ['get', 'z'], ['zoom']]], layout: {
+      'text-field': ['get', 'name'], 'text-font': F.x, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 12.5, 11, 15.5, 14, 19],
+      'text-letter-spacing': 0.03, 'text-padding': 8, 'symbol-sort-key': ['get', 'r']}, paint: {'text-halo-width': 1.8}})
   ]);
-  return {version: 8, glyphs: 'https://tiles.openfreemap.org/fonts/{fontstack}/{range}.pbf', sources: sources, layers: layers};
+  return {version: 8, glyphs: new URL('fonts/', location.href).href + '{fontstack}/{range}.pbf', sources: sources, layers: layers};
 }
 
 var PAD = phone ? {top: 10, bottom: 10, left: 10, right: 10} : {top: 30, bottom: 130, left: 310, right: 300};
@@ -428,7 +466,7 @@ document.body.classList.toggle('dark', theme !== 'light');
 document.querySelectorAll('#themes button').forEach(function(b) { b.classList.toggle('on', b.dataset.t === theme); });
 
 // ---------------- Layers: what is on ----------------
-var GROUPS = {drive: ['ringsA', 'ringsB', 'contourA', 'contourB', 'contour-labelA', 'contour-labelB'],
+var GROUPS = {drive: ['ringsA', 'ringsB', 'glowA', 'glowB', 'contourA', 'contourB', 'contour-labelA', 'contour-labelB'],
               bike: ['bike-fill', 'bike-line', 'bike-label'], rpz: ['rpz-fill', 'rpz-line'], sdot: ['sdot'],
               pressure: ['surface', 'blocks', 'blocks-full']};
 CHORO.forEach(function(k) { GROUPS[k] = [k + '-fill', k + '-hatch', k + '-line']; });
@@ -461,6 +499,8 @@ function setRingOpacity() {
   map.setPaintProperty('rings' + cur, 'fill-opacity', on ? T.ringOp : 0);
   map.setPaintProperty('contour' + cur, 'line-opacity', on ? T.contourOp : 0);
   map.setPaintProperty('contour-label' + cur, 'text-opacity', on ? 1 : 0);
+  map.setPaintProperty('glow' + cur, 'line-opacity', on ? T.glowOp : 0);
+  map.setPaintProperty('glow' + other, 'line-opacity', 0);
   map.setPaintProperty('rings' + other, 'fill-opacity', 0);
   map.setPaintProperty('contour' + other, 'line-opacity', 0);
   map.setPaintProperty('contour-label' + other, 'text-opacity', 0);
@@ -497,6 +537,13 @@ function preloadStops() {          // the rest of the hours, one after another, 
 }
 
 // ---------------- Theme switch ----------------
+function drawShield() {         // rounded label plate, stretchable around the route number
+  var T = THEMES[theme], c = document.createElement('canvas'); c.width = 40; c.height = 32;
+  var g = c.getContext('2d'); g.fillStyle = T.shield; g.strokeStyle = T.shieldLine; g.lineWidth = 2;
+  g.beginPath(); if (g.roundRect) g.roundRect(2, 2, 36, 28, 9); else g.rect(2, 2, 36, 28); g.fill(); g.stroke();
+  var img = g.getImageData(0, 0, 40, 32), opts = {pixelRatio: 2, stretchX: [[12, 28]], stretchY: [[12, 20]], content: [8, 6, 32, 26]};
+  if (map.hasImage('shield')) map.updateImage('shield', img); else map.addImage('shield', img, opts);
+}
 function applyTheme(t) {
   theme = t;
   try { localStorage.setItem('theme_v1', t); } catch (e) {}
@@ -510,6 +557,7 @@ function applyTheme(t) {
   map.setPaintProperty('road-major', 'line-opacity', sat ? 0.25 : 1);
   map.setPaintProperty('road-motor', 'line-opacity', sat ? 0.35 : 1);
   map.setPaintProperty('road-motor-case', 'line-opacity', sat ? 0 : 1);
+  if (map.hasImage('shield')) drawShield();
   setRingOpacity(); renderLegends(); renderDock();
 }
 $('#themes').addEventListener('click', function(e) { var b = e.target.closest('button'); if (b) applyTheme(b.dataset.t); });
@@ -527,20 +575,21 @@ var MODES = {
 };
 Object.keys(MODES).forEach(function(m) { MODES[m].chips = MODES[m].chips.filter(function(c) { return GROUPS[c[0]]; }); });
 var RAMPS = {commute: function() { return THEMES[theme].rings; }, parking: function() { return CFG.legends.pressure.stops; },
-             cost: function() { return (CFG.legends.ppsf || CFG.legends.rent).items.map(function(i) { return i.c; }); }};
-var state = {mode: 'commute', all: false}, heliDone = false;
+             cost: function() { return palette('ppsf'); }};
+var heliDone = false;
 function fly(o) { if (reduced) map.jumpTo(o); else map.flyTo(Object.assign({duration: 1600, essential: true}, o)); }
 function viewFor(m) {
   if (m === 'commute') { map.setTerrain(null); var cam = map.cameraForBounds(CFG.driveBounds, {padding: PAD}); fly({center: cam.center, zoom: cam.zoom, pitch: 0, bearing: 0}); }
   if (m === 'cost') { map.setTerrain(null); fly({center: [-122.27, 47.62], zoom: phone ? 9.6 : 10.6, pitch: 0, bearing: 0}); }
   if (m === 'parking') {
     if (!heliDone) { heliDone = true; helicopter(); }
-    else fly({center: [-122.36, 47.658], zoom: 14.1, pitch: 52, bearing: 100, duration: 2200});
+    else fly({center: [-122.335, 47.618], zoom: 13.2, pitch: 56, bearing: -20, duration: 2200});
   }
 }
 function setTerrainFor(m) {
   var p = m === 'parking';
-  ['bld3d', 'hills'].forEach(function(id) { map.setLayoutProperty(id, 'visibility', p ? 'visible' : 'none'); });
+  map.setLayoutProperty('bld3d', 'visibility', p ? 'visible' : 'none');
+  map.setPaintProperty('hills', 'hillshade-exaggeration', p ? 0.5 : THEMES[theme].relief);
   map.setTerrain(p ? {source: 'dem', exaggeration: 2.2} : null);
   $('.fly').classList.toggle('show', p && !phone);
 }
@@ -631,8 +680,9 @@ function legendHtml(k) {
     title = k === 'drive' ? driveLabel || 'Drive time' : 'Bike to work' + (customBike ? '' : '');
     unit = 'minutes';
     body = swatches(MINS.filter(function(m) { return m <= maxM; }).map(function(m, i) { return {c: THEMES[theme].rings[i], l: m}; }));
-  } else if (L.type === 'classes') { unit = L.unit || ''; body = swatches(L.items) + (L.hatched ? '<div class="note">Hatched: less reliable (few sales or a wide margin of error).</div>' : ''); }
-  else if (L.type === 'gradient') { unit = L.unit || ''; body = '<div class="grad" style="background:linear-gradient(90deg,' + L.stops.join(',') + ')"></div><div class="ends"><span>' + L.lo + '</span><span>' + L.hi + '</span></div>'; }
+  } else if (L.type === 'classes') { unit = L.unit || ''; var pal = FAMILY[k] ? palette(k) : null;
+    body = swatches(L.items.map(function(it, i) { return {c: pal ? pal[Math.round(i * (pal.length - 1) / Math.max(1, L.items.length - 1))] : it.c, l: it.l}; })) + (L.hatched ? '<div class="note">Hatched: less reliable (few sales or a wide margin of error).</div>' : ''); }
+  else if (L.type === 'gradient') { unit = L.unit || ''; body = '<div class="grad" style="background:linear-gradient(90deg,' + palette(k).join(',') + ')"></div><div class="ends"><span>' + L.lo + '</span><span>' + L.hi + '</span></div>'; }
   else if (L.type === 'pressure') {
     body = '<div class="note" style="margin-top:7px"><span class="ln" style="background:' + L.full + '"></span>Usually full: packed in 2+ photos (' + L.n_full.toLocaleString() + ' blocks)</div>' +
       '<div class="grad" style="background:linear-gradient(90deg,' + L.stops.join(',') + ')"></div><div class="ends"><span>Easier</span><span>Harder</span></div>' +
@@ -695,35 +745,56 @@ function syncTimeline() { tl.classList.toggle('hide', !isOn('drive') || state.al
 function stopAt(dir, h) { var k = -1; STOPS.forEach(function(st, i) { if (!st.none && st.dir === dir && st.h === h) k = i; }); return k; }
 
 // ---------------- Helicopter fly-over: Ballard, Fremont, Wallingford, north Lake Union ----------------
-var flyBtn = document.body.appendChild(Object.assign(document.createElement('button'), {className: 'fly panel', textContent: '▶ Helicopter fly-over'}));
+var flyBtn = document.body.appendChild(Object.assign(document.createElement('button'), {className: 'fly panel', textContent: '▶ Helicopter tour of the city'}));
 flyBtn.onclick = function() { helicopter(); };
-var HELI_PATH = [[-122.3900, 47.6700], [-122.3790, 47.6650], [-122.3660, 47.6595], [-122.3530, 47.6535], [-122.3440, 47.6560], [-122.3340, 47.6610], [-122.3260, 47.6560]];
-var heli = null;
-function stopHeli() { if (heli) { cancelAnimationFrame(heli.raf); clearTimeout(heli.wait); heli = null; } }
-function along(path, f) {
-  var segs = [], total = 0;
-  for (var i = 1; i < path.length; i++) { var d = Math.hypot(path[i][0] - path[i - 1][0], (path[i][1] - path[i - 1][1]) * 1.48); segs.push(d); total += d; }
-  var want = f * total;
-  for (var j = 0; j < segs.length; j++) {
-    if (want <= segs[j] || j === segs.length - 1) { var u = segs[j] ? Math.min(1, want / segs[j]) : 0;
-      return [path[j][0] + (path[j + 1][0] - path[j][0]) * u, path[j][1] + (path[j + 1][1] - path[j][1]) * u]; }
-    want -= segs[j];
+// Ballard, Greenwood, Northgate, Lake City, U District, Capitol Hill, Central District, Columbia City,
+// Beacon Hill, West Seattle, downtown, Queen Anne, Magnolia, and back: a smooth loop (Catmull-Rom)
+var HELI_STOPS = [[-122.384, 47.668], [-122.355, 47.691], [-122.325, 47.707], [-122.298, 47.712], [-122.305, 47.662], [-122.318, 47.624],
+                  [-122.300, 47.604], [-122.285, 47.560], [-122.310, 47.566], [-122.383, 47.566], [-122.340, 47.607], [-122.357, 47.636], [-122.398, 47.645]];
+var HELI_CENTER = [-122.335, 47.638], heli = null, HELI = (function() {
+  var P = HELI_STOPS, n = P.length, pts = [], lens = [0];
+  for (var i = 0; i < n; i++) {
+    var p0 = P[(i - 1 + n) % n], p1 = P[i], p2 = P[(i + 1) % n], p3 = P[(i + 2) % n];
+    for (var s = 0; s < 40; s++) {
+      var t = s / 40, t2 = t * t, t3 = t2 * t;
+      pts.push([0, 1].map(function(k) { return 0.5 * (2 * p1[k] + (-p0[k] + p2[k]) * t + (2 * p0[k] - 5 * p1[k] + 4 * p2[k] - p3[k]) * t2 + (-p0[k] + 3 * p1[k] - 3 * p2[k] + p3[k]) * t3); }));
+    }
   }
+  pts.push(pts[0]);
+  for (var j = 1; j < pts.length; j++) lens.push(lens[j - 1] + Math.hypot(pts[j][0] - pts[j - 1][0], (pts[j][1] - pts[j - 1][1]) * 1.48));
+  return {pts: pts, lens: lens};
+})();
+function along(f) {
+  var want = f * HELI.lens[HELI.lens.length - 1], L = HELI.lens, i = 1;
+  while (i < L.length - 1 && L[i] < want) i++;
+  var u = (want - L[i - 1]) / ((L[i] - L[i - 1]) || 1), a = HELI.pts[i - 1], b = HELI.pts[i];
+  return [a[0] + (b[0] - a[0]) * u, a[1] + (b[1] - a[1]) * u];
 }
+function bearingTo(from, to) {
+  var r = Math.PI / 180, y = Math.sin((to[0] - from[0]) * r) * Math.cos(to[1] * r);
+  var x = Math.cos(from[1] * r) * Math.sin(to[1] * r) - Math.sin(from[1] * r) * Math.cos(to[1] * r) * Math.cos((to[0] - from[0]) * r);
+  return Math.atan2(y, x) / r;
+}
+function stopHeli() { if (heli) { cancelAnimationFrame(heli.raf); clearTimeout(heli.wait); heli = null; } }
 function helicopter() {
   stopHeli(); heli = {};
-  map.flyTo({center: HELI_PATH[0], zoom: 14.1, pitch: 52, bearing: 80, duration: reduced ? 0 : 3200, essential: true});
+  var start = along(0), Z = phone ? 12.4 : 12.9, prevB = bearingTo(start, HELI_CENTER);
+  map.flyTo({center: start, zoom: Z, pitch: 58, bearing: prevB, duration: reduced ? 0 : 2600, essential: true});
   heli.wait = setTimeout(function() {
     if (!heli || reduced) return;
-    var t0 = performance.now(), D = 24000;
+    var t0 = performance.now(), D = 15000;
     (function frame(now) {
       if (!heli) return;
-      var u = Math.min(1, (now - t0) / D), e = u * u * (3 - 2 * u);
-      map.jumpTo({center: along(HELI_PATH, e), bearing: 80 + 28 * Math.sin(u * Math.PI * 1.4) + 45 * u,
-                  pitch: 52 + 4 * Math.sin(u * Math.PI * 3), zoom: 14.1 + 0.2 * Math.sin(u * Math.PI * 2)});
+      var u = Math.min(1, (now - t0) / D);
+      var e = u < 0.08 ? u * u / 0.16 : u > 0.92 ? 1 - (1 - u) * (1 - u) / 0.16 : u - 0.04;      // ease in and out
+      var c = along(Math.max(0, Math.min(1, e))), b = bearingTo(c, HELI_CENTER);
+      while (b - prevB > 180) b -= 360;
+      while (b - prevB < -180) b += 360;
+      prevB = prevB + (b - prevB) * 0.15;                       // smooth turns, always looking in at the city
+      map.jumpTo({center: c, bearing: prevB, pitch: 58 + 3 * Math.sin(u * Math.PI * 4), zoom: Z + 0.15 * Math.sin(u * Math.PI * 2)});
       if (u < 1) heli.raf = requestAnimationFrame(frame); else heli = null;
     })(t0);
-  }, reduced ? 0 : 3300);
+  }, reduced ? 0 : 2700);
 }
 ['mousedown', 'touchstart', 'wheel'].forEach(function(ev) { map.getCanvasContainer().addEventListener(ev, stopHeli, {passive: true}); });
 
@@ -1107,6 +1178,7 @@ map.on('load', function() {
   var g = c.getContext('2d'); g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1.3;
   g.beginPath(); g.moveTo(0, 8); g.lineTo(8, 0); g.moveTo(-2, 2); g.lineTo(2, -2); g.moveTo(6, 10); g.lineTo(10, 6); g.stroke();
   map.addImage('hatch', g.getImageData(0, 0, 8, 8), {pixelRatio: 1});
+  drawShield();
   Object.keys(GROUPS).forEach(vis);
   setBike();
   applyTheme(theme);

@@ -58,7 +58,9 @@ def short(v, kind, unit=""):
 
 
 def choro_layer(key, group):
-    """Features with c (color), h (hatched: less reliable), v (value), tip. Plus a legend."""
+    """Features with k (class index) or t (0-1 on the ramp), h (hatched: less reliable), v (value), tip.
+    Colors are chosen in the page, per theme. Plus a legend (labels; colors come from the page too)."""
+    from shapely.geometry import mapping, shape
     kind, unit = CHORO[key]
     feats, classes = [], {}
     for f in features_of(group):
@@ -67,8 +69,9 @@ def choro_layer(key, group):
         m = re.match(r"url\(#hatch-([0-9a-fA-F]{6})\)", fill)
         color, hatched = (f"#{m.group(1)}", 1) if m else (fill, 0)
         v = p.get("v")
+        geom = mapping(shape(f["geometry"]).simplify(0.00003, preserve_topology=True))     # ~3 m: invisible, much smaller
         feats.append({"type": "Feature", "properties": {"c": color, "h": hatched, "v": v, "tip": p["tip"]},
-                      "geometry": rnd(f["geometry"])})
+                      "geometry": rnd(geom)})
         if v is not None:
             lo, hi = classes.get(color, (v, v))
             classes[color] = (min(lo, v), max(hi, v))
@@ -87,6 +90,20 @@ def choro_layer(key, group):
         vals = sorted((f["properties"]["v"], f["properties"]["c"]) for f in feats if f["properties"]["v"] is not None)
         stops = [vals[int(q * (len(vals) - 1))][1] for q in np.linspace(0, 1, 6)]
         legend = {"type": "gradient", "stops": stops, "lo": short(vals[0][0], kind), "hi": short(vals[-1][0], kind)}
+    if legend["type"] == "classes":
+        index = {color: i for i, (color, _) in enumerate(sorted(classes.items(), key=lambda kv: kv[1][0]))}
+        for f in feats:
+            f["properties"]["k"] = index.get(f["properties"].pop("c"), 0)
+        for it in legend["items"]:
+            it.pop("c")
+    else:
+        vs = [f["properties"]["v"] for f in feats if f["properties"]["v"] is not None]
+        lo, hi = pcm.clip_domain(vs)
+        for f in feats:
+            v = f["properties"]["v"]
+            f["properties"].pop("c")
+            f["properties"]["t"] = round(min(1, max(0, (v - lo) / (hi - lo))), 3) if v is not None else 0
+        legend.pop("stops"); legend["lo"], legend["hi"] = short(lo, kind), short(hi, kind)
     legend["unit"] = unit
     legend["hatched"] = any(f["properties"]["h"] for f in feats)
     return {"type": "FeatureCollection", "features": feats}, legend
@@ -170,6 +187,7 @@ def main():
     pl, bl = lab.places()
     for f in ("maplibre-gl.js", "maplibre-gl.css"):
         shutil.copy(ROOT / "vendor" / f, OUT / f)
+    shutil.copytree(ROOT / "vendor" / "fonts", OUT / "fonts")          # Metropolis and Open Sans map glyphs
     pc = ROOT / "vendor" / "polygon-clipping.umd.min.js"
     if not pc.exists():
         import requests
@@ -180,7 +198,8 @@ def main():
     cfg = {
         "dest": [pcm.DEST[1], pcm.DEST[0]], "driveBounds": [[min(xs), min(ys)], [max(xs), max(ys)]],
         "stops": tr["stops"], "minutes": t["minutes"], "equiv": pcm.traffic_equiv(t),
-        "places": pl, "bounds": bl,
+        "places": {"type": "FeatureCollection", "features": [dict(f, properties=dict(f["properties"], r=i))
+                                                             for i, f in enumerate(pl["features"])]}, "bounds": bl,
         "surfaceBounds": [meta["bounds"][0][1], meta["bounds"][0][0], meta["bounds"][1][1], meta["bounds"][1][0]],
         "legends": legends, "info": info, "park": redesign.parking_grid(),
         "water": json.loads(pcm.client_water_json()),

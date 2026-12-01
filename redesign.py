@@ -654,7 +654,7 @@ window.addEventListener('load', function() {
 
 
 def add_redesign(m, ctx):
-    ctx = dict(ctx, layers=dict(ctx["layers"]))
+    ctx = {k: ctx[k] for k in ("marker", "layers", "geo", "parkingNames") if k in ctx}   # names only (no layer objects)
     ramps = {"commute": [pcm.ISO_COLORS[k] for k in sorted(pcm.ISO_COLORS)],
              "parking": json.loads((ROOT / "output" / "parking_surface.json").read_text())["stops"],
              "cost": pcm.CIVIDIS_5}

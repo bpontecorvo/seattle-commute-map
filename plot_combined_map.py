@@ -2011,6 +2011,11 @@ def main(basemap="light", out=None, extras=None):
         layers["zhome"] = choro["Typical home value by ZIP"][0]
         extras(m, {"marker": work_marker.get_name(), "layers": {k: g.get_name() for k, g in layers.items()},
                    "parkingNames": [EST_LAYER, "Permit parking zones (RPZ)", PARK_LAYER],
+                   "objects": dict(layers, blocks=est_blocks), "info_names": {
+                       "drive": "Drive time", "bike": "Bike to work", "pressure": EST_LAYER, "rpz": "Permit parking zones (RPZ)",
+                       "sdot": PARK_LAYER, "rent": "Median rent", "rentsize": RENT_SIZE_LAYER, "ppsf": PPSF_LAYER,
+                       "home": "Median home value", "income": "Household income", "renters": "Share of renters",
+                       "zrent": "Typical rent by ZIP", "zhome": "Typical home value by ZIP"},
                    "geo": {k: lazy_names([layers[k]]) for k in ("rent", "rentsize", "ppsf", "home", "income")
                            if k in layers}})
     Path(out or OUT).parent.mkdir(parents=True, exist_ok=True)

@@ -323,7 +323,7 @@ def classed_layer(name, values, fmt, colors, breaks, geoms, show, kind, label_of
             tip = tip_of(key, v)
         elif unreliable:
             tip += " (less reliable: margin of error above 30% of the estimate)"
-        feats.append({"type": "Feature", "id": str(key), "properties": {"tip": tip, "fill": fill}, "geometry": geoms[key]})
+        feats.append({"type": "Feature", "id": str(key), "properties": {"tip": tip, "fill": fill, "v": round(float(v), 3)}, "geometry": geoms[key]})
     one_layer(feats, 0.85, "ov-bg").add_to(group)
     return group
 
@@ -374,7 +374,7 @@ def color_layer(name, values, fmt, colors, geoms, show, tooltip_extra=None):
         tip = f"{key}: {fmt.format(v)}"
         if tooltip_extra:
             tip = tooltip_extra(key, v, fmt)
-        feats.append({"type": "Feature", "id": str(key), "properties": {"tip": tip, "fill": fill}, "geometry": geoms[key]})
+        feats.append({"type": "Feature", "id": str(key), "properties": {"tip": tip, "fill": fill, "v": round(float(v), 3)}, "geometry": geoms[key]})
     one_layer(feats, 0.7, "ov-zip").add_to(group)
     return group, lo, hi
 
@@ -1130,7 +1130,13 @@ window.addEventListener('load', function() {
   }
   // The rings are a separate file (traffic_data.js), loaded after the page opens: keeps the page small.
   // A script tag (not fetch) so it also works when the map is opened from disk.
-  window.__trafficLoaded = function(T) { TRAFFIC = T; initTraffic(); trafficSync(atDefault); };
+  window.__trafficLoaded = function(T) {
+    TRAFFIC = T; initTraffic(); trafficSync(atDefault);
+    // For add-on interfaces (redesign.py): the rings, the timeline stops and the hidden range input
+    window.__traffic = {data: T, stops: tStops, range: tRange, startAt: startAt, fmtHour: fmtHour,
+                        atDefault: function() { return atDefault; }};
+    document.dispatchEvent(new Event('traffic-ready'));
+  };
   var tScript = document.createElement('script');
   tScript.src = 'traffic_data.js'; tScript.async = true;
   document.head.appendChild(tScript);
@@ -1221,6 +1227,7 @@ window.addEventListener('load', function() {
   trafficSync(true);
   var DRIVE_EXTENT = L.latLngBounds([]);   // the whole 90-minute empty-road drive area
   original.drive.forEach(function(l) { if (l.getBounds) DRIVE_EXTENT.extend(l.getBounds()); });
+  window.__driveExtent = function() { return DRIVE_EXTENT; };
   function fitDrive() {      // quarter-step zoom so the whole area fills the screen
     if (!DRIVE_EXTENT.isValid()) return;
     var snap = map.options.zoomSnap;
@@ -1412,10 +1419,14 @@ window.addEventListener('load', function() {
   // Big layers that start hidden: their data lives in layers/*.js and loads the first time they are shown
   var map = __MAP__, lazy = __LAZY__, done = {};
   function load(n) {
-    if (done[n]) return; done[n] = 1;
-    var s = document.createElement('script'); s.src = 'layers/' + n + '.js'; s.async = true;
-    document.head.appendChild(s);
+    if (!done[n]) done[n] = new Promise(function(resolve) {
+      var s = document.createElement('script'); s.src = 'layers/' + n + '.js'; s.async = true;
+      s.onload = s.onerror = function() { resolve(); };
+      document.head.appendChild(s);
+    });
+    return done[n];
   }
+  window.__lazyLoad = function(n) { return lazy.indexOf(n) < 0 ? Promise.resolve() : load(n); };
   lazy.forEach(function(n) { if (window[n] && map.hasLayer(window[n])) load(n); });
   map.on('layeradd', function(e) { lazy.forEach(function(n) { if (e.layer === window[n]) load(n); }); });
 });
@@ -1456,7 +1467,7 @@ def shrink_coordinates(path):
     path.write_text("\n".join(lines))
 
 
-def main(basemap="light", out=None):
+def main(basemap="light", out=None, extras=None):
     m = folium.Map(location=DEST, zoom_start=9, tiles=None)
     base_layers = add_basemap(m, basemap)
     m.get_root().html.add_child(folium.Element(hatch_svg(CIVIDIS_5 + VIRIDIS_5 + ORANGE_5)))
@@ -1987,7 +1998,19 @@ def main(basemap="light", out=None):
     # ---- Theme: one font, soft rounded panels, consistent accent (added last so it wins) ----
     m.get_root().header.add_child(folium.Element(THEME_CSS))
 
-    OUT.parent.mkdir(exist_ok=True)
+    if extras:      # add-on interface (redesign.py): gets the map and the names of its layers
+        layers = {"drive": iso_groups["Drive time"], "bike": iso_groups["Bike to work"], "pressure": est_group,
+                  "rpz": rpz_group, "sdot": park_group, "rent": choro["Median rent"][0],
+                  "home": choro["Median home value"][0], "income": choro["Household income"][0],
+                  "renters": choro["Share of renters"][0]}
+        if RENT_SIZE_LAYER in choro:
+            layers["rentsize"] = choro[RENT_SIZE_LAYER][0]
+        if PPSF_LAYER in choro:
+            layers["ppsf"] = choro[PPSF_LAYER][0]
+        extras(m, {"marker": work_marker.get_name(), "layers": {k: g.get_name() for k, g in layers.items()},
+                   "geo": {k: lazy_names([layers[k]]) for k in ("rent", "rentsize", "ppsf", "home", "income")
+                           if k in layers}})
+    Path(out or OUT).parent.mkdir(parents=True, exist_ok=True)
     m.save(str(out or OUT))
     t = traffic_json()
     if t != "null":

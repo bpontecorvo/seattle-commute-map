@@ -180,9 +180,9 @@ function buildStyle() {
       L({id: 'road-motor', type: 'line', source: OMT, 'source-layer': 'transportation', minzoom: 6, filter: ['==', ['get', 'class'], 'motorway'], layout: {'line-cap': 'round', 'line-join': 'round'}, paint: {'line-width': roadWidth(2)}}),
       L({id: 'boundary', type: 'line', source: OMT, 'source-layer': 'boundary', filter: ['<=', ['coalesce', ['get', 'admin_level'], 99], 4], paint: {'line-width': 1, 'line-dasharray': [4, 2]}}),
       // Parking block lines: on top of the roads they describe
-      L({id: 'blocks', type: 'line', source: 'blocks', minzoom: 14.5, layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
+      L({id: 'blocks', type: 'line', source: 'blocks', minzoom: 13.5, layout: {visibility: 'none', 'line-cap': 'round'}, paint: {
         'line-color': ['case', ['get', 'full'], '#e3001b', ['interpolate', ['linear'], ['get', 't'], 0, LAB.surface.stops[0], 0.25, LAB.surface.stops[1], 0.5, LAB.surface.stops[2], 0.75, LAB.surface.stops[3], 1, LAB.surface.stops[4]]],
-        'line-width': ['interpolate', ['linear'], ['zoom'], 14.5, 1.5, 16, 3.5, 18, 7], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 14.5, 0, 15, 1]}}),
+        'line-width': ['interpolate', ['linear'], ['zoom'], 13.5, 1, 15, 2.6, 16, 3.5, 18, 7], 'line-opacity': ['interpolate', ['linear'], ['zoom'], 13.5, 0, 14.2, 1]}}),
       L({id: 'bld3d', type: 'fill-extrusion', source: OMT, 'source-layer': 'building', minzoom: 14, layout: {visibility: 'none'}, paint: {
         'fill-extrusion-height': ['coalesce', ['get', 'render_height'], 6], 'fill-extrusion-base': ['coalesce', ['get', 'render_min_height'], 0],
         'fill-extrusion-opacity': 0.82}}),
@@ -296,8 +296,8 @@ document.getElementById('themes').onclick = function(e) {
 };
 
 // ---------------- Helicopter fly-over: Ballard Ave, down Leary Way, into Fremont ----------------
-var HELI_PATH = [[-122.3870, 47.6690], [-122.3834, 47.6670], [-122.3760, 47.6633], [-122.3662, 47.6592],
-                 [-122.3575, 47.6548], [-122.3500, 47.6512]];
+var HELI_PATH = [[-122.3900, 47.6700], [-122.3790, 47.6650], [-122.3660, 47.6595], [-122.3530, 47.6535],
+                 [-122.3440, 47.6560], [-122.3340, 47.6610], [-122.3260, 47.6560]];
 var heli = null;
 function stopHeli() { if (heli) { cancelAnimationFrame(heli.raf); clearTimeout(heli.wait); heli = null; } }
 function along(path, f) {           // point at fraction f of the path's length
@@ -314,17 +314,17 @@ function helicopter() {
   stopHeli();
   heli = {};
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-  map.flyTo({center: HELI_PATH[0], zoom: 16.3, pitch: 62, bearing: 95, duration: reduced ? 0 : 3200, essential: true});
+  map.flyTo({center: HELI_PATH[0], zoom: 14.9, pitch: 56, bearing: 80, duration: reduced ? 0 : 3200, essential: true});
   heli.wait = setTimeout(function() {
     if (!heli || reduced) return;
-    var t0 = performance.now(), D = 24000;
+    var t0 = performance.now(), D = 34000;
     (function frame(now) {
       if (!heli) return;
       var u = Math.min(1, (now - t0) / D), e = u * u * (3 - 2 * u);          // ease in and out
       map.jumpTo({center: along(HELI_PATH, e),
-                  bearing: 95 + 32 * Math.sin(u * Math.PI * 1.6) + 25 * u,     // slow bank, like circling a story
-                  pitch: 62 + 5 * Math.sin(u * Math.PI * 3),
-                  zoom: 16.3 + 0.35 * Math.sin(u * Math.PI * 2)});
+                  bearing: 80 + 28 * Math.sin(u * Math.PI * 1.4) + 45 * u,     // slow bank, like circling a story
+                  pitch: 56 + 4 * Math.sin(u * Math.PI * 3),
+                  zoom: 14.9 + 0.25 * Math.sin(u * Math.PI * 2)});
       if (u < 1) heli.raf = requestAnimationFrame(frame); else heli = null;
     })(t0);
   }, reduced ? 0 : 3300);

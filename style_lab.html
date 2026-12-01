@@ -28,7 +28,7 @@
   .seg.on { background: #1d4f86; color: #fff; }
   body.dark .seg.on { background: #ffc55a; color: #1b1405; }
   .tl { left: 50%; bottom: 40px; transform: translateX(-50%); width: min(640px, calc(100% - 40px)); padding: 12px 16px;
-    display: grid; grid-template-columns: auto 120px 1fr 96px; gap: 14px; align-items: center; }
+    display: grid; grid-template-columns: auto 130px 1fr; gap: 14px; align-items: center; }
   .tl.hide { display: none; }
   .play { all: unset; cursor: pointer; width: 40px; height: 40px; border-radius: 50%; background: #1d4f86; color: #fff;
     display: grid; place-items: center; }
@@ -66,7 +66,6 @@
   <button class="play" id="play"></button>
   <div class="now"><small id="dir"></small><b id="time"></b></div>
   <input type="range" id="range" min="1" step="1">
-  <div class="stat"><b id="pct"></b><small id="pcts"></small></div>
 </div>
 <script src="traffic.js"></script>
 <script src="ppsf.js"></script>
@@ -158,7 +157,8 @@ function buildStyle() {
       fillA: {type: 'geojson', data: empty}, fillB: {type: 'geojson', data: empty},
       lineA: {type: 'geojson', data: empty}, lineB: {type: 'geojson', data: empty},
       ppsf: {type: 'geojson', data: window.__lab_ppsf, generateId: true},
-      surface: {type: 'raster', tiles: [new URL('surface/{z}/{x}/{y}.png', location.href).href.replace(/%7B/g, '{').replace(/%7D/g, '}')], tileSize: 256, minzoom: 9, maxzoom: 13},
+      surface: {type: 'raster', tiles: [new URL('surface/{z}/{x}/{y}.png', location.href).href.replace(/%7B/g, '{').replace(/%7D/g, '}')], tileSize: 256, minzoom: 9, maxzoom: 13,
+                bounds: [LAB.surface.corners[0][0], LAB.surface.corners[2][1], LAB.surface.corners[1][0], LAB.surface.corners[0][1]]},
       blocks: {type: 'geojson', data: empty}
     },
     layers: [
@@ -256,9 +256,6 @@ function showStop(i) {
   var fmt = function(h) { return (h % 12 || 12) + (h < 12 ? ' AM' : ' PM'); };
   document.getElementById('time').textContent = st.none ? 'Empty roads' : fmt(st.h);
   document.getElementById('dir').textContent = st.none ? 'No traffic' : st.dir === 'to' ? 'Arriving at work by' : 'Leaving work at';
-  var s = TR.stats[st.dir + st.h];
-  document.getElementById('pct').textContent = st.none || !s ? '' : (s.pct < 0 ? '−' : '+') + Math.abs(s.pct) + '%';
-  document.getElementById('pcts').textContent = st.none || !s ? '' : 'area within 30 min vs. empty roads';
   document.getElementById('range').value = String(i);
 }
 var timer = null, playBtn = document.getElementById('play');

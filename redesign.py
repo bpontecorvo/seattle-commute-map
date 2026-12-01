@@ -97,7 +97,7 @@ RD_CSS = """
   .rd-chiprow .rd-tourlink { background: none; color: #1d4f86; font-weight: 600; margin-left: auto; }
   body.rd-phone .rd-tl { position: relative; left: auto; bottom: auto; transform: none; width: auto; min-width: 0;
     margin: 8px 10px 0; box-shadow: none; background: #f5f7fa; border-radius: 12px;
-    grid-template-columns: auto 1fr auto; gap: 2px 10px; padding: 8px 10px 2px; }
+    grid-template-columns: auto 1fr; gap: 2px 10px; padding: 8px 10px 2px; }
   body.rd-phone .rd-tl.hide { display: none; }
   body.rd-phone .rd-track { grid-column: 1 / -1; margin: 12px 9px 0; }
   body.rd-phone .rd-play { grid-row: 1; grid-column: 1; }
@@ -163,7 +163,7 @@ RD_CSS = """
   .rd-tl { position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%); z-index: 1001;
     width: min(720px, calc(100% - 640px)); min-width: 520px; font-family: var(--ui-font); background: rgba(255,255,255,.97);
     border-radius: 16px; box-shadow: 0 2px 6px rgba(20,33,47,.10), 0 10px 30px rgba(20,33,47,.16);
-    display: grid; grid-template-columns: auto 118px 1fr 112px; gap: 14px; align-items: center; padding: 12px 16px 10px 12px;
+    display: grid; grid-template-columns: auto 128px 1fr; gap: 14px; align-items: center; padding: 12px 16px 10px 12px;
     transition: opacity .3s, transform .3s; }
   .rd-tl.hide { opacity: 0; pointer-events: none; transform: translate(-50%, 12px); }
   .rd-play { all: unset; cursor: pointer; width: 42px; height: 42px; border-radius: 50%; background: #1d4f86; color: #fff;
@@ -389,12 +389,6 @@ window.addEventListener('load', function() {
     tl.querySelector('.rd-time').textContent = st.none ? 'Empty roads' : T.fmtHour(st.h).toUpperCase();
     tl.querySelector('.rd-dir').textContent = st.none ? 'No traffic, like 3 am' :
       st.dir === 'to' ? 'Arriving at work by' : 'Leaving work at';
-    var s = st.none ? null : STATS[st.dir + st.h], b = tl.querySelector('.rd-stat b'), sm = tl.querySelector('.rd-stat small');
-    if (!s) { b.textContent = STATS.free_km2.toLocaleString(); b.className = 'good';
-              sm.innerHTML = 'km² within a ' + STATS.minutes + '-min drive'; return; }
-    b.textContent = (s.pct > 0 ? '+' : s.pct < 0 ? '−' : '') + Math.abs(s.pct) + '%';
-    b.className = s.pct > -8 ? 'good' : '';
-    sm.innerHTML = 'area within a ' + STATS.minutes + '-min drive vs. empty roads' + (T.atDefault() ? '' : ' (333 Dexter)');
   }
   function buildTimeline() {
     var n = T.stops.length - 1, pct = function(i) { return 100 * (i - 1) / (n - 1); };
@@ -414,7 +408,6 @@ window.addEventListener('load', function() {
       '<div class="rd-now"><div class="rd-dir"></div><div class="rd-time"></div></div>' +
       '<div class="rd-track"><div class="rd-sky"></div>' + rush +
       '<input class="rd-range" type="range" min="1" max="' + n + '" step="1" aria-label="Time of day"><div class="rd-ticks">' + ticks + '</div></div>' +
-      '<div class="rd-stat"><b></b><small></small></div>' +
       '<button class="rd-none">Empty roads</button>';
     tl.querySelector('.rd-range').addEventListener('input', function(e) { stopPlay(); setStop(+e.target.value); });
     tl.querySelector('.rd-play').addEventListener('click', function() { timer ? stopPlay() : play(); });

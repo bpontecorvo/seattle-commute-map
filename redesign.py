@@ -76,12 +76,48 @@ ICONS = {
 
 RD_CSS = """
 <style>
-  /* ---------- Redesign prototype (desktop and tablet; phones keep the classic layout) ---------- */
-  @media (min-width: 701px) {
-    body.rd .leaflet-control-layers, body.rd .traffic-ctl { display: none !important; }
-    body.rd.rd-all .leaflet-control-layers { display: block !important; margin-top: 64px !important; }
-  }
-  @media (max-width: 700px) { .rd-dock, .rd-tl, .rd-tour, .rd-place, .rd-tour-btn { display: none !important; } }
+  /* ---------- Redesign prototype ---------- */
+  body.rd .leaflet-control-layers, body.rd .traffic-ctl { display: none !important; }
+  body.rd.rd-all .leaflet-control-layers { display: block !important; margin-top: 64px !important; }
+
+  /* Phones: the map on top, a bottom sheet with the modes, the timeline and the legend */
+  body.rd-phone .toggle-band, body.rd-phone .opacity-ctl, body.rd-phone .leaflet-control-zoom { display: none !important; }
+  .rd-sheet { order: 5; flex: none; position: relative; z-index: 1001; background: #fff; font-family: var(--ui-font);
+    border-top: 1px solid #dde2e8; box-shadow: 0 -6px 18px rgba(20,33,47,.10); padding: 10px 0 calc(8px + env(safe-area-inset-bottom)); }
+  .rd-tabs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; padding: 0 10px; }
+  .rd-tab { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 7px;
+    padding: 7px 4px; border-radius: 12px; font-size: 13.5px; font-weight: 650; color: #2c3a49; background: #f1f4f7; cursor: pointer; }
+  .rd-tab .rd-ico { width: 26px; height: 26px; border-radius: 8px; }
+  .rd-tab .rd-ico svg { width: 17px; height: 17px; }
+  .rd-tab.on { background: color-mix(in srgb, var(--c) 10%, white); color: var(--c); box-shadow: inset 0 0 0 1.5px var(--c); }
+  .rd-tab.on .rd-ico { background: var(--c); color: #fff; }
+  .rd-chiprow { display: flex; gap: 6px; overflow-x: auto; padding: 9px 10px 2px; scrollbar-width: none; }
+  .rd-chiprow::-webkit-scrollbar { display: none; }
+  .rd-chiprow .rd-chip { flex: none; font-size: 12.5px; padding: 5px 11px; }
+  .rd-chiprow .rd-tourlink { background: none; color: #1d4f86; font-weight: 600; margin-left: auto; }
+  body.rd-phone .rd-tl { position: relative; left: auto; bottom: auto; transform: none; width: auto; min-width: 0;
+    margin: 8px 10px 0; box-shadow: none; background: #f5f7fa; border-radius: 12px;
+    grid-template-columns: auto 1fr auto; gap: 2px 10px; padding: 8px 10px 2px; }
+  body.rd-phone .rd-tl.hide { display: none; }
+  body.rd-phone .rd-track { grid-column: 1 / -1; margin: 12px 9px 0; }
+  body.rd-phone .rd-play { grid-row: 1; grid-column: 1; }
+  body.rd-phone .rd-now { grid-row: 1; grid-column: 2; }
+  body.rd-phone .rd-stat { grid-row: 1; grid-column: 3; }
+  body.rd-phone .rd-track { grid-row: 2; }
+  body.rd-phone .app-title .rd-tour-btn { display: none; }
+  body.rd-phone .rd-play { width: 36px; height: 36px; }
+  body.rd-phone .rd-time { font-size: 20px; }
+  body.rd-phone .rd-stat b { font-size: 22px; }
+  body.rd-phone .rd-stat small { max-width: 130px; margin-left: auto; }
+  body.rd-phone .rd-none { display: none; }
+  body.rd-phone .rd-rush span { font-size: 8.5px; }
+  .rd-legends .map-legend { position: static !important; width: auto !important; margin: 6px 12px 0 !important; padding: 2px 0 !important;
+    border: none !important; box-shadow: none !important; background: transparent !important; }
+  .rd-legends .legend-note { display: none; }
+  body.rd-phone .rd-place { left: 8px; right: 8px; top: auto; bottom: 22px; width: auto; max-height: 74%; }
+  body.rd-phone .rd-tour { left: 8px; right: 8px; top: 8px; width: auto; padding: 14px 16px 12px; }
+  body.rd-phone .rd-tour h2 { font-size: 17px; }
+  body.rd-phone .rd-tour p { font-size: 13px; }
 
   .rd-dock { position: absolute; top: 10px; right: 10px; z-index: 1001; width: 272px; font-family: var(--ui-font);
     display: flex; flex-direction: column; gap: 8px; }
@@ -179,7 +215,7 @@ RD_CSS = """
   .rd-tour button { all: unset; cursor: pointer; font-size: 13px; padding: 7px 14px; border-radius: 999px; }
   .rd-tour .skip { color: #9fb3c8; } .rd-tour .skip:hover { color: #fff; }
   .rd-tour .next { background: #fff; color: #14212f; font-weight: 650; margin-left: 6px; }
-  .rd-tour-btn { all: unset; cursor: pointer; display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 600;
+  .rd-tour-btn { all: unset; pointer-events: auto; cursor: pointer; display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 600;
     color: #1d4f86; }
   .rd-tour-btn:hover { text-decoration: underline; }
   .leaflet-marker-icon.rd-pulse { animation: rdPulse 1.2s ease-in-out 3; }
@@ -190,13 +226,19 @@ RD_CSS = """
 
 RD_JS = """
 window.addEventListener('load', function() {
-  if (window.matchMedia('(max-width: 700px)').matches) return;      // phones keep the classic layout
+  var phone = window.matchMedia('(max-width: 640px)').matches;       // same breakpoint as the classic phone layout
   var map = __MAP__, CTX = __CTX__, STATS = __STATS__, PARK = __PARK__, ISO = __ISO__, ICONS = __ICONS__;
   var RAMPS = __RAMPS__;
   var reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   var L_ = function(k) { return window[CTX.layers[k]]; };
   var box = map.getContainer();
   document.body.classList.add('rd');
+  if (phone) document.body.classList.add('rd-phone');
+  var fitSoon = null;
+  function refit() {             // phones: the sheet changes height, so the map must re-measure
+    if (!phone) return;
+    clearTimeout(fitSoon); fitSoon = setTimeout(function() { map.invalidateSize({pan: false}); }, 60);
+  }
 
   // ---------------- Modes ----------------
   var MODES = {
@@ -243,10 +285,28 @@ window.addEventListener('load', function() {
   }
 
   var dock = document.createElement('div');
-  dock.className = 'rd-dock';
-  box.appendChild(dock);
+  dock.className = phone ? 'rd-sheet' : 'rd-dock';
+  if (phone) {
+    dock.innerHTML = '<div class="rd-tabs"></div><div class="rd-chiprow"></div><div class="rd-slot"></div><div class="rd-legends"></div>';
+    document.body.appendChild(dock);
+    document.querySelectorAll('.map-legend').forEach(function(el) { dock.querySelector('.rd-legends').appendChild(el); });
+    map.on('layeradd layerremove', refit);
+  } else box.appendChild(dock);
   L.DomEvent.disableClickPropagation(dock); L.DomEvent.disableScrollPropagation(dock);
   function renderDock() {
+    if (phone) {
+      dock.querySelector('.rd-tabs').innerHTML = Object.keys(MODES).map(function(m) {
+        return '<button class="rd-tab' + (state.mode === m ? ' on' : '') + '" data-mode="' + m + '" style="--c:' + MODES[m].color + '">' +
+          '<span class="rd-ico">' + ICONS[m] + '</span>' + MODES[m].title + '</button>';
+      }).join('');
+      var M = MODES[state.mode], row = dock.querySelector('.rd-chiprow');
+      row.style.setProperty('--c', M.color);
+      row.innerHTML = M.chips.map(function(c) {
+        return '<button class="rd-chip' + (M.pick === c[0] ? ' on' : '') + '" data-mode="' + state.mode + '" data-layer="' + c[0] + '">' + c[1] + '</button>';
+      }).join('') + '<button class="rd-chip rd-tourlink">▶ Tour</button>';
+      refit();
+      return;
+    }
     var h = '';
     Object.keys(MODES).forEach(function(m) {
       var M = MODES[m], on = state.mode === m;
@@ -264,10 +324,10 @@ window.addEventListener('load', function() {
     dock.innerHTML = h;
   }
   dock.addEventListener('click', function(e) {
-    var chip = e.target.closest('.rd-chip'), card = e.target.closest('.rd-card');
+    var chip = e.target.closest('.rd-chip[data-layer]'), card = e.target.closest('.rd-card, .rd-tab');
     if (e.target.closest('.rd-alllink')) { document.body.classList.toggle('rd-all'); renderDock(); return; }
     if (e.target.closest('.rd-tourlink')) { startTour(); return; }
-    if (chip) { setMode(card.dataset.mode, {layer: chip.dataset.layer, fly: state.mode !== card.dataset.mode}); return; }
+    if (chip) { var cm = chip.dataset.mode || card.dataset.mode; setMode(cm, {layer: chip.dataset.layer, fly: state.mode !== cm}); return; }
     if (card && card.dataset.mode !== state.mode) setMode(card.dataset.mode);
   });
   renderDock();
@@ -275,7 +335,7 @@ window.addEventListener('load', function() {
   // ---------------- Rush-hour timeline ----------------
   var T = null, tl = document.createElement('div');
   tl.className = 'rd-tl hide';
-  box.appendChild(tl);
+  (phone ? dock.querySelector('.rd-slot') : box).appendChild(tl);
   L.DomEvent.disableClickPropagation(tl); L.DomEvent.disableScrollPropagation(tl);
   var PLAY = '<svg viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z"/></svg>';
   var PAUSE = '<svg viewBox="0 0 24 24"><path d="M7 5h3.5v14H7zM13.5 5H17v14h-3.5z"/></svg>';
@@ -345,7 +405,7 @@ window.addEventListener('load', function() {
     timer = null;
     var p = tl.querySelector('.rd-play'); if (p) p.innerHTML = PLAY;
   }
-  function syncTimeline() { tl.classList.toggle('hide', !T || !map.hasLayer(L_('drive'))); }
+  function syncTimeline() { tl.classList.toggle('hide', !T || !map.hasLayer(L_('drive'))); refit(); }
   map.on('layeradd layerremove', syncTimeline);
   function indexOfHour(dir, h) {
     var k = -1; T.stops.forEach(function(st, i) { if (!st.none && st.dir === dir && st.h === h) k = i; }); return k;

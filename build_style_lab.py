@@ -18,8 +18,9 @@ from pathlib import Path
 
 import geopandas as gpd
 import numpy as np
-from shapely.geometry import mapping, shape
-from shapely.ops import unary_union
+import shapely
+from shapely.geometry import GeometryCollection, mapping, shape
+from shapely.ops import linemerge, unary_union
 
 import plot_combined_map as pcm
 from redesign import traffic_stats
@@ -32,6 +33,49 @@ def rnd(geom, nd=5):
     return json.loads(json.dumps(mapping(geom)), parse_float=lambda v: round(float(v), nd))
 
 
+_WATER = None
+
+
+def water():
+    global _WATER
+    if _WATER is None:
+        w = json.loads((ROOT / "data" / "water_mask.geojson").read_text())
+        _WATER = unary_union([shape(f["geometry"]) for f in w["features"]]).buffer(0)
+    return _WATER
+
+
+def _polys(g):
+    ps = [p for p in getattr(g, "geoms", [g]) if p.geom_type in ("Polygon", "MultiPolygon")]
+    return unary_union(ps) if ps else GeometryCollection()
+
+
+def ring_set(geoms, tol=0.0002):
+    """Rings that fit together exactly: simplify the nested 'within m minutes' areas, then cut each ring as
+    the difference of two of them, so neighbors share one edge (no slivers, no overlaps). Contour lines are
+    the edges of the same areas, minus stretches along shorelines and the outside of the data."""
+    ms, G = sorted(geoms), 1e-5                          # everything on a ~1 m grid, so rounding can't break shapes
+    cum, prev = {}, None
+    for m in ms:
+        a = shapely.set_precision(unary_union([geoms[k].buffer(0) for k in ms if k <= m]).simplify(tol).buffer(0), G)
+        if prev is not None:
+            a = shapely.union(a, prev, grid_size=G)         # stays nested after simplifying
+        cum[m] = prev = _polys(a)
+    fills, lines, prev = [], [], None
+    wat = water().buffer(0.0004)                          # ~40 m: shorelines don't get contour lines
+    for i, m in enumerate(ms):
+        ring = cum[m] if prev is None else _polys(shapely.difference(cum[m], prev, grid_size=G))
+        prev = cum[m]
+        if not ring.is_empty:
+            fills.append({"type": "Feature", "properties": {"m": m}, "geometry": rnd(ring, 5)})
+        edge = cum[m].boundary
+        edge = edge.intersection(cum[ms[i + 1]].buffer(-0.00005)) if i + 1 < len(ms) else edge.difference(wat)
+        edge = linemerge([g for g in getattr(edge, "geoms", [edge]) if g.geom_type == "LineString"]) if not edge.is_empty else edge
+        for p in getattr(edge, "geoms", [edge]):
+            if p.geom_type == "LineString" and p.length > 0.01:
+                lines.append({"type": "Feature", "properties": {"m": m}, "geometry": rnd(p, 5)})
+    return ({"type": "FeatureCollection", "features": fills}, {"type": "FeatureCollection", "features": lines})
+
+
 def traffic():
     """Per timeline stop: band fills and cumulative contour lines (the outer edge of 'within m minutes')."""
     t = json.loads((ROOT / "output" / "traffic_isochrones.json").read_text())
@@ -42,18 +86,8 @@ def traffic():
     fills, lines = {}, {}
     for st in stops:
         bands = t[st["dir"]][str(st["h"])]
-        geoms = {f["minutes"]: shape(f["geometry"]).buffer(0) for f in bands}
-        fills[st["key"]] = {"type": "FeatureCollection", "features": [
-            {"type": "Feature", "properties": {"m": m}, "geometry": rnd(g.simplify(0.0002), 4)}
-            for m, g in sorted(geoms.items())]}
-        feats, acc = [], []
-        for m in sorted(geoms):
-            acc.append(geoms[m])
-            edge = unary_union(acc).buffer(0.0008).buffer(-0.0008).boundary.simplify(0.0006)
-            parts = [p for p in getattr(edge, "geoms", [edge]) if p.length > 0.04]     # skip tiny islands
-            for p in parts:
-                feats.append({"type": "Feature", "properties": {"m": m}, "geometry": rnd(p, 4)})
-        lines[st["key"]] = {"type": "FeatureCollection", "features": feats}
+        geoms = {f["minutes"]: shape(f["geometry"]) for f in bands}
+        fills[st["key"]], lines[st["key"]] = ring_set(geoms)
     return {"stops": stops, "fills": fills, "lines": lines, "stats": traffic_stats(),
             "colors": {str(k): v for k, v in pcm.ISO_COLORS.items()}}
 

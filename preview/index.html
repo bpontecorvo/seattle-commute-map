@@ -117,6 +117,7 @@
   /* Legends */
   .legends { position: absolute; z-index: 5; right: 12px; bottom: 30px; width: 276px; display: flex; flex-direction: column; gap: 8px; }
   .legend { padding: 10px 13px 11px; font-size: 11.5px; }
+  body.embed .brand, body.embed #dock, body.embed .dock, body.embed .fly, body.embed .workfab, body.embed .tour, body.embed .legends { display: none !important; }
   .spot { margin-top: 2px; font-size: 12px; cursor: default; }
   .card .spot { padding: 0 13px 12px; }
   .spot .q { display: grid; grid-template-columns: 1fr auto; align-items: center; margin: 7px 0 2px; }
@@ -321,11 +322,21 @@ var THEMES = {
 };
 THEMES.sat = Object.assign({}, THEMES.dark, {city: '#ffffff', town: '#ffffff', district: '#e8eef5', hood: '#ffffff', halo: 'rgba(0,0,0,.75)',
   ringOp: 0.5, contour: '#ffffff', contourOp: 0.7, contourLabel: '#ffffff', choroOp: 0.7});
+// Ring color schemes, for comparing (?rings=matched|same; ?theme=dark|light|sat). The default is 'current'.
+var QS = new URLSearchParams(location.search), EMBED = QS.has('embed');
+var RING_SETS = {
+  matched: {dark: ['#ff8a5c', '#ff6470', '#f24d84', '#d94592', '#b5449d', '#8d43a0', '#683d94', '#47357d'],
+            light: ['#b8283f', '#c8395f', '#c75287', '#b86ea8', '#a68ac0', '#a9a3cf', '#bfbedf', '#d9d8ec']},
+  same: {dark: THEMES.dark.rings, light: THEMES.dark.rings}
+};
+if (RING_SETS[QS.get('rings')]) { var RS = RING_SETS[QS.get('rings')]; THEMES.dark.rings = RS.dark; THEMES.sat.rings = RS.dark; THEMES.light.rings = RS.light;
+  if (QS.get('rings') === 'matched') { THEMES.light.contour = THEMES.light.contourLabel = '#4a1830'; } }
 var theme = 'dark', state = {mode: 'commute', all: false};
 var opK = 1;                                  // layer opacity: 0.1-2, applied to every data fill
 try { opK = Math.max(0.1, Math.min(2, (parseInt(localStorage.getItem('layerOpacity') || '100', 10) || 100) / 100)); } catch (e) {}
 function op(x) { return Math.min(1, x * opK); }
 try { var savedTheme = localStorage.getItem('theme_v1'); if (THEMES[savedTheme]) theme = savedTheme; } catch (e) {}
+if (THEMES[new URLSearchParams(location.search).get('theme')]) theme = new URLSearchParams(location.search).get('theme');
 var MINS = [20, 30, 40, 50, 60, 70, 80, 90];
 function ringColor(T) { var e = ['match', ['get', 'm']]; MINS.forEach(function(m, i) { e.push(m, T.rings[i]); }); e.push('#888'); return e; }
 var PALETTES = {
@@ -589,7 +600,7 @@ function drawShield() {         // rounded label plate, stretchable around the r
 }
 function applyTheme(t) {
   theme = t;
-  try { localStorage.setItem('theme_v1', t); } catch (e) {}
+  if (!EMBED) try { localStorage.setItem('theme_v1', t); } catch (e) {}
   document.body.classList.toggle('dark', t !== 'light');
   document.querySelectorAll('#themes button').forEach(function(b) { b.classList.toggle('on', b.dataset.t === t); });
   var P = paintFor(THEMES[t]);
@@ -1508,6 +1519,24 @@ map.on('load', function() {
   showStop(startAt);
   renderDock(); renderLegends(); syncTimeline();
 });
+if (EMBED) {
+  document.body.classList.add('embed');
+  var syncing = false, sendT = 0;
+  map.on('move', function() {
+    if (syncing || window.parent === window) return;
+    var now = performance.now(); if (now - sendT < 16) return; sendT = now;
+    window.parent.postMessage({cam: {center: map.getCenter().toArray(), zoom: map.getZoom(), pitch: map.getPitch(), bearing: map.getBearing()}}, '*');
+  });
+  window.addEventListener('message', function(e) {
+    var d = e.data || {};
+    syncing = true;
+    try { if (d.cam) map.jumpTo(d.cam); if (d.stop != null && d.stop !== stopIdx) showStop(d.stop); if (d.layer && !isOn(d.layer)) add(d.layer); } finally { syncing = false; }
+  });
+  var _show = showStop;
+  showStop = function(i) { _show(i); if (!syncing && window.parent !== window) window.parent.postMessage({stop: i}, '*'); };
+  var _add = add;
+  add = function(k) { _add(k); if (!syncing && window.parent !== window) window.parent.postMessage({layer: k}, '*'); };
+}
 window.__app = {map: function() { return map; }, isOn: isOn, setMode: setMode, openCard: openCard, state: state};
 </script>
 </body>

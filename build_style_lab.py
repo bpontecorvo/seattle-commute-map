@@ -49,26 +49,64 @@ def _polys(g):
     return unary_union(ps) if ps else GeometryCollection()
 
 
-def ring_set(geoms, tol=0.0002):
+def smooth_areas(cum, res=(0.0011, 0.00075), blur=1.4):
+    """The look of the transit rings, for any rings: each 'within m minutes' area drawn on a ~90 m grid, blurred by
+    about one cell and traced back at the halfway level. Edges stay where they were (within a cell or so); corners
+    and stair-steps round off. The areas stay nested, since blurring keeps a smaller area's values below a larger one's."""
+    from contourpy import contour_generator
+    from PIL import Image, ImageDraw, ImageFilter
+    from shapely.geometry import Polygon
+    x0, y0, x1, y1 = unary_union(list(cum.values())).bounds
+    pad = 8
+    x0, y0, x1, y1 = x0 - pad * res[0], y0 - pad * res[1], x1 + pad * res[0], y1 + pad * res[1]
+    W, H = int((x1 - x0) / res[0]) + 1, int((y1 - y0) / res[1]) + 1
+    px = lambda c: [((x - x0) / res[0], (y1 - y) / res[1]) for x, y in c]
+    xs, ys = x0 + np.arange(W) * res[0], y1 - np.arange(H) * res[1]
+    out = {}
+    for m, g in cum.items():
+        img = Image.new("L", (W, H), 0)
+        d = ImageDraw.Draw(img)
+        for p in sorted(getattr(g, "geoms", [g]), key=lambda p: -p.area):
+            if p.geom_type != "Polygon" or p.is_empty:
+                continue
+            d.polygon(px(p.exterior.coords), fill=255)
+            for h in p.interiors:
+                d.polygon(px(h.coords), fill=0)
+        z = np.asarray(img.filter(ImageFilter.GaussianBlur(blur)), dtype=np.float32) / 255
+        filled = contour_generator(xs, ys, z, fill_type="OuterOffset").filled(0.5, 2.0)
+        polys = []
+        for pts, offs in zip(*filled):
+            rings = [pts[a:b] for a, b in zip(offs[:-1], offs[1:])]
+            poly = Polygon(rings[0], [r for r in rings[1:] if len(r) >= 4]).buffer(0)
+            if poly.area > 4 * res[0] * res[1]:
+                polys.append(poly)
+        out[m] = unary_union(polys).difference(water()) if polys else GeometryCollection()     # never over water
+    return out
+
+
+def ring_set(geoms, tol=0.0002, smooth=False):
     """Rings that fit together exactly: simplify the nested 'within m minutes' areas, then cut each ring as
     the difference of two of them, so neighbors share one edge (no slivers, no overlaps). Contour lines are
     the edges of the same areas, minus stretches along shorelines and the outside of the data."""
     ms, G = sorted(geoms), 1e-5                          # everything on a ~1 m grid, so rounding can't break shapes
+    raw = {m: unary_union([geoms[k].buffer(0) for k in ms if k <= m]) for m in ms}
+    if smooth:
+        raw = smooth_areas(raw)
     cum, prev = {}, None
     for m in ms:
-        a = shapely.set_precision(unary_union([geoms[k].buffer(0) for k in ms if k <= m]).simplify(tol).buffer(0), G)
+        a = shapely.set_precision(raw[m].simplify(tol).buffer(0), G)
         if prev is not None:
             a = shapely.union(a, prev, grid_size=G)         # stays nested after simplifying
         cum[m] = prev = _polys(a)
     fills, lines, prev = [], [], None
-    wat = water().buffer(0.0004)                          # ~40 m: shorelines don't get contour lines
+    wat = water().buffer(0.0007)                          # ~60 m: shorelines don't get contour lines
     for i, m in enumerate(ms):
         ring = cum[m] if prev is None else _polys(shapely.difference(cum[m], prev, grid_size=G))
         prev = cum[m]
         if not ring.is_empty:
             fills.append({"type": "Feature", "properties": {"m": m}, "geometry": rnd(ring, 5)})
         edge = cum[m].boundary
-        edge = edge.intersection(cum[ms[i + 1]].buffer(-0.00005)) if i + 1 < len(ms) else edge.difference(wat)
+        edge = (edge.intersection(cum[ms[i + 1]].buffer(-0.00005)) if i + 1 < len(ms) else edge).difference(wat)
         edge = linemerge([g for g in getattr(edge, "geoms", [edge]) if g.geom_type == "LineString"]) if not edge.is_empty else edge
         for p in getattr(edge, "geoms", [edge]):
             if p.geom_type == "LineString" and p.length > 0.01:
@@ -87,7 +125,7 @@ def traffic():
     for st in stops:
         bands = t[st["dir"]][str(st["h"])]
         geoms = {f["minutes"]: shape(f["geometry"]) for f in bands}
-        fills[st["key"]], lines[st["key"]] = ring_set(geoms)
+        fills[st["key"]], lines[st["key"]] = ring_set(geoms, tol=0.0002, smooth=True)
     return {"stops": stops, "fills": fills, "lines": lines, "stats": traffic_stats(),
             "colors": {str(k): v for k, v in pcm.ISO_COLORS.items()}}
 

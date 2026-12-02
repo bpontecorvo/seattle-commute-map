@@ -182,7 +182,8 @@ def main():
     t = json.loads((ROOT / "output" / "traffic_isochrones.json").read_text())
     bike = json.loads((ROOT / "output" / "isochrones_bike.geojson").read_text())
     from shapely.geometry import shape as _shape
-    fills, lines = lab.ring_set({f["properties"]["minutes"]: _shape(f["geometry"]) for f in bike["features"]})
+    fills, lines = lab.ring_set({f["properties"]["minutes"]: _shape(f["geometry"]) for f in bike["features"]},
+                                tol=0.0002, smooth=True)
     (OUT / "data" / "bike.js").write_text(js("bike", {"fills": fills, "lines": lines}))
     free = [shape for shape in tr["fills"]["free"]["features"]]
     xs = [c[0] for f in free for poly in (f["geometry"]["coordinates"] if f["geometry"]["type"] == "MultiPolygon"

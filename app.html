@@ -778,11 +778,11 @@ function bearingTo(from, to) {
 function stopHeli() { if (heli) { cancelAnimationFrame(heli.raf); clearTimeout(heli.wait); heli = null; } }
 function helicopter() {
   stopHeli(); heli = {};
-  var start = along(0), Z = phone ? 12.4 : 12.9, prevB = bearingTo(start, HELI_CENTER);
+  var start = along(0), Z = phone ? 12.8 : 13.3, prevB = bearingTo(start, HELI_CENTER);
   map.flyTo({center: start, zoom: Z, pitch: 58, bearing: prevB, duration: reduced ? 0 : 2600, essential: true});
   heli.wait = setTimeout(function() {
     if (!heli || reduced) return;
-    var t0 = performance.now(), D = 15000;
+    var t0 = performance.now(), D = 22000;
     (function frame(now) {
       if (!heli) return;
       var u = Math.min(1, (now - t0) / D);

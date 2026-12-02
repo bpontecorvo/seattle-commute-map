@@ -221,6 +221,8 @@ def main():
     }
     page = (ROOT / "app.html").read_text().replace("__CONFIG__", json.dumps(cfg, separators=(",", ":")))
     (OUT / "index.html").write_text(page)
+    (OUT / "compare").mkdir(exist_ok=True)
+    shutil.copy(ROOT / "compare.html", OUT / "compare" / "index.html")      # ring colors side by side
     total = sum(f.stat().st_size for f in OUT.rglob("*") if f.is_file())
     print(f"app: index.html {(OUT / 'index.html').stat().st_size / 1e6:.1f} MB, all files {total / 1e6:.0f} MB")
     for f in sorted((OUT / "data").iterdir()):

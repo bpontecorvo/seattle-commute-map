@@ -1345,11 +1345,7 @@ map.on('load', function() {
   applyTheme(theme);
   needStop(STOPS[startAt].key).then(function() { showStop(startAt); preloadStops(); window.__appReady = true;
     var seen = false; try { seen = !!localStorage.getItem('tour_v2'); } catch (e) {}
-    if (!seen && !/notour/.test(location.search)) setTimeout(startTour, 700);
-    else if (!reduced && !sessionStorage.getItem('played_v2')) {
-      sessionStorage.setItem('played_v2', '1');
-      setTimeout(function() { play(1, null, function() { setTimeout(function() { showStop(startAt); }, 700); }, 450); }, 1500);
-    }
+    if (!seen && !/notour/.test(location.search)) setTimeout(startTour, 700);     // the rings stay still: hours change only when asked
   });
   showStop(startAt);
   renderDock(); renderLegends(); syncTimeline();

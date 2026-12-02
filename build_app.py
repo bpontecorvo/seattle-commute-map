@@ -19,6 +19,7 @@ import numpy as np
 
 import build_style_lab as lab
 import plot_combined_map as pcm
+import build_transit
 import redesign
 
 ROOT = Path(__file__).parent
@@ -26,6 +27,14 @@ OUT = ROOT / "output" / "app"
 CHORO = {   # key: (number format, unit)
     "rent": ("money", "/mo"), "rentsize": ("money", "/mo"), "ppsf": ("money", "/sq ft"), "home": ("money", ""),
     "income": ("money", ""), "renters": ("pct", ""), "zrent": ("money", "/mo"), "zhome": ("money", "")}
+
+TRANSIT_INFO = ("An estimate of door-to-door time by bus, light rail and streetcar to the work pin, on a weekday morning. "
+                "It walks to a stop (up to 1 km, at an easy pace), waits half the time between trips, rides, transfers on foot "
+                "if needed, and walks to work. Only routes that run every 30 minutes or better between 6:30 and 8:30 am are "
+                "included: Link light rail, RapidRide, the streetcars and frequent Metro and ST Express buses. Not a trip planner: "
+                "real trips depend on exact timetables and can be faster (good connections) or slower (missed ones), and places "
+                "served only by infrequent routes look farther than they are. It recalculates in your browser when you move the "
+                "pin. Source: King County Metro and Sound Transit schedules (GTFS), fall 2026.")
 
 
 def js(name, obj):
@@ -181,6 +190,11 @@ def main():
     ys = [c[1] for f in free for poly in (f["geometry"]["coordinates"] if f["geometry"]["type"] == "MultiPolygon"
                                           else [f["geometry"]["coordinates"]]) for c in poly[0]]
 
+    # Transit: the weekday morning network; the page finds times to the pin itself
+    bx = [[round(min(xs) - 0.02, 2), round(min(ys) - 0.02, 2)], [round(max(xs) + 0.02, 2), round(max(ys) + 0.02, 2)]]
+    (OUT / "data" / "transit.js").write_text(js("transit", build_transit.transit_data(bx)))
+    info["transit"] = TRANSIT_INFO
+
     # 4. Parking surface tiles, labels, map engine and libraries
     lab.surface_tiles(OUT / "surface")
     pl, bl = lab.places()
@@ -193,6 +207,7 @@ def main():
         pc.write_bytes(requests.get("https://cdn.jsdelivr.net/npm/polygon-clipping@0.15.7/dist/polygon-clipping.umd.min.js",
                                     timeout=60).content)
     shutil.copy(pc, OUT / "polygon-clipping.js")
+    shutil.copy(ROOT / "vendor" / "d3-contour-bundle.js", OUT / "d3-contour.js")      # d3-array + d3-contour (ISC)
 
     cfg = {
         "dest": [pcm.DEST[1], pcm.DEST[0]], "driveBounds": [[min(xs), min(ys)], [max(xs), max(ys)]],

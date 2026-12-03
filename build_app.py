@@ -152,10 +152,15 @@ def main():
 
     # 2. Choropleths, permit zones, SDOT counts, parking blocks
     legends = {}
+    fcs = {}
     for key in CHORO:
         if key in obj:
-            fc, legends[key] = choro_layer(key, obj[key])
-            (OUT / "data" / f"{key}.js").write_text(js(key, fc))
+            fcs[key], legends[key] = choro_layer(key, obj[key])
+    if "rentsize" in fcs and "ppsf" in fcs:          # cost by bedrooms, for Find my spot
+        import build_bedrooms
+        build_bedrooms.enrich(fcs["rentsize"], fcs["ppsf"])
+    for key, fc in fcs.items():
+        (OUT / "data" / f"{key}.js").write_text(js(key, fc))
     rpz = [{"type": "Feature", "properties": {"tip": "Permit zone " + str(f["properties"].get("NAME", ""))},
             "geometry": rnd(f["geometry"])} for f in features_of(obj["rpz"])]
     (OUT / "data" / "rpz.js").write_text(js("rpz", {"type": "FeatureCollection", "features": rpz}))

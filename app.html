@@ -551,7 +551,21 @@ function vis(k) {
   if (on && LAZY[k]) needData(LAZY[k]).then(function(d) { if (map.getSource(LAZY[k]) && !loadedSrc[LAZY[k]]) { loadedSrc[LAZY[k]] = 1; map.getSource(LAZY[k]).setData(d); } });
   if (k === 'drive') setRingOpacity();
   if (k === 'spot' && on) computeSpot();
+  if (k === 'transit') setRoads();
   if (k === 'transit' && on) { ensureTransit(); if (state.mode === 'commute' && map.getZoom() < 10.2) fly({center: [-122.31, 47.62], zoom: phone ? 9.9 : 10.7, pitch: 0, bearing: 0}); }
+}
+// streets step back when transit is on, so the rail and RapidRide lines read first
+function setRoads() {
+  var sat = theme === 'sat', m = isOn('transit') ? 0.2 : 1;
+  map.setPaintProperty('road-minor-case', 'line-opacity', 0.9 * m);
+  map.setPaintProperty('road-minor', 'line-opacity', ['interpolate', ['linear'], ['zoom'], 12, 0.4 * m, 14, m]);
+  map.setPaintProperty('road-major-case', 'line-opacity', m);
+  map.setPaintProperty('road-major', 'line-opacity', (sat ? 0.25 : 1) * m);
+  map.setPaintProperty('road-motor', 'line-opacity', (sat ? 0.35 : 1) * m);
+  map.setPaintProperty('road-motor-case', 'line-opacity', sat ? 0 : m);
+  map.setPaintProperty('road-label', 'text-opacity', m < 1 ? 0.35 : 1);
+  map.setPaintProperty('shields', 'text-opacity', m < 1 ? 0.35 : 1);
+  map.setPaintProperty('shields', 'icon-opacity', m < 1 ? 0.35 : 1);
 }
 var loadedSrc = {};
 function add(k) {
@@ -626,9 +640,7 @@ function applyTheme(t) {
   var sat = t === 'sat';
   map.setLayoutProperty('sat', 'visibility', sat ? 'visible' : 'none');
   ['road-minor-case', 'road-minor', 'road-major-case', 'building', 'water'].forEach(function(id) { map.setLayoutProperty(id, 'visibility', sat ? 'none' : 'visible'); });
-  map.setPaintProperty('road-major', 'line-opacity', sat ? 0.25 : 1);
-  map.setPaintProperty('road-motor', 'line-opacity', sat ? 0.35 : 1);
-  map.setPaintProperty('road-motor-case', 'line-opacity', sat ? 0 : 1);
+  setRoads();
   if (map.hasImage('shield')) drawShield();
   setRingOpacity(); renderLegends(); renderDock();
 }

@@ -184,7 +184,9 @@ def main():
     from shapely.geometry import shape as _shape
     fills, lines = lab.ring_set({f["properties"]["minutes"]: _shape(f["geometry"]) for f in bike["features"]},
                                 tol=0.0002, smooth=True)
-    (OUT / "data" / "bike.js").write_text(js("bike", {"fills": fills, "lines": lines}))
+    import build_bike_routes
+    (OUT / "data" / "bike.js").write_text(js("bike", {"fills": fills, "lines": lines,
+                                                      "routes": build_bike_routes.bike_routes()}))
     free = [shape for shape in tr["fills"]["free"]["features"]]
     xs = [c[0] for f in free for poly in (f["geometry"]["coordinates"] if f["geometry"]["type"] == "MultiPolygon"
                                           else [f["geometry"]["coordinates"]]) for c in poly[0]]

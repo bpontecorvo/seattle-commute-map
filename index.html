@@ -825,7 +825,7 @@ function solo(m) {
 function legendHtml(k) {
   if (k === 'spot') return '<div class="legend panel" data-k="spot" style="--c:' + MODES.spot.color + '"><div class="t">Find my spot</div>' +
     '<div class="note" style="margin-top:6px"><span class="ln" style="background:' + THEMES[theme].spot + ';height:10px;opacity:.8"></span>Meets everything you picked</div>' +
-    (phone ? spotHtml() : '') + '<div class="note">Drive at the hour on the timeline · transit is an estimate · cost is the typical rent or price for that many bedrooms. About 150 m detail.</div></div>';
+    (phone ? spotHtml() : '') + '<div class="note">Drive at the hour on the timeline · transit is an estimate · cost is the typical rent or price for that many bedrooms or more. About 150 m detail.</div></div>';
   var L = CFG.legends[k], body = '', title = NAMES[k], unit = '';
   if (k === 'drive' || k === 'bike' || k === 'transit') {
     var maxM = (k === 'drive' && customRes) || (k === 'bike' && customBike) ? 60 : 90;
@@ -1273,8 +1273,8 @@ var SPOT = {drive: 30, transit: 95, budget: 'rent', beds: 1, rent: 2500, price: 
 try { Object.assign(SPOT, JSON.parse(localStorage.getItem('spot_v1') || '{}')); } catch (e) {}
 var SPOT_ANY = {drive: 70, transit: 95, rent: 5000, price: 3000000};
 if (SPOT.budget === 'buy' && !SPOT.beds) SPOT.beds = 1;
-var BEDS = ['Studio', '1', '2', '3', '4+'];
-function bedText() { return SPOT.beds === 4 ? '4+ bedroom' : SPOT.beds ? SPOT.beds + '-bedroom' : 'studio'; }
+var BEDS = ['Studio+', '1+', '2+', '3+', '4+'];          // at least that many: an area counts if any size from there up fits
+function bedText() { return SPOT.beds ? SPOT.beds + '+ bedrooms' : 'any size'; }
 // Saved searches: the limits, the work pin and the hour, kept in this browser
 var spotSaved = [], spotSaving = false;
 try { spotSaved = JSON.parse(localStorage.getItem('spot_saved_v1') || '[]') || []; } catch (e) {}
@@ -1283,7 +1283,7 @@ function spotName() {
   var parts = [];
   if (SPOT.drive < SPOT_ANY.drive) parts.push('Drive ' + SPOT.drive);
   if (SPOT.transit < SPOT_ANY.transit) parts.push('Transit ' + SPOT.transit);
-  parts.push(BEDS[SPOT.beds] + (SPOT.beds ? ' bed' : ''));
+  if (SPOT.beds) parts.push(BEDS[SPOT.beds] + ' bed');
   if (SPOT.budget === 'rent' ? SPOT.rent < SPOT_ANY.rent : SPOT.price < SPOT_ANY.price) parts.push(SPOT.budget === 'rent' ? 'Rent $' + SPOT.rent.toLocaleString() : 'Buy ' + spotVal('price').replace('under ', ''));
   if (SPOT.park) parts.push(SPOT.park === 2 ? 'Easy parking' : 'OK parking');
   var where = ($('.lab span', pinEl).textContent || '').replace(/^Work · /, '');
@@ -1335,13 +1335,13 @@ function spotHtml() {
     slider('drive', 'Drive', 20, 10, hour) + slider('transit', 'Transit', 20, 5, 'estimate') +
     '<div class="q"><span>Budget</span></div>' + seg('budget', [['rent', 'Rent'], ['buy', 'Buy']]) +
     '<div class="q"><span>Bedrooms</span></div>' + seg('beds', BEDS.map(function(l, i) { return [i, l]; }).filter(function(o) { return SPOT.budget === 'rent' || o[0] > 0; })) +
-    (SPOT.budget === 'rent' ? slider('rent', 'Rent', 1000, 100, 'typical ' + bedText()) : slider('price', 'Price', 300000, 50000, 'typical ' + bedText())) +
+    (SPOT.budget === 'rent' ? slider('rent', 'Rent', 1000, 100, bedText()) : slider('price', 'Price', 300000, 50000, bedText())) +
     '<div class="q"><span>Street parking</span></div>' + seg('park', [[0, 'Any'], [1, 'Moderate or easier'], [2, 'Easy']]) +
     '<div class="res">' + (!r ? '<span class="muted">Finding matches…</span>' : r.km2 < 0.5 ? '<span class="n">No place meets all of these.</span> <span class="muted">Loosen one limit.</span>' :
       '<span class="n">' + r.km2.toFixed(r.km2 < 10 ? 1 : 0) + ' km² match</span>' + (r.hits.length ? ' <span class="muted">· best fits:</span><div class="hits">' +
       r.hits.map(function(h) { return '<button data-hit="' + h.lng + ',' + h.lat + '">' + h.name + '</button>'; }).join('') + '</div>' : '')) + '</div>' +
     savedHtml() +
-    (phone ? '' : '<div class="muted" style="margin-top:7px">Green areas meet all of these. Transit is an estimate. ' + (SPOT.budget === 'rent' ? 'Rent: census median for that many bedrooms, by tract.' : 'Price: local price per sq ft × the typical size of a home with that many bedrooms nearby.') + '</div>') + '</div>';
+    (phone ? '' : '<div class="muted" style="margin-top:7px">Green areas meet all of these. Transit is an estimate. ' + (SPOT.budget === 'rent' ? 'Rent: census median by bedrooms, by tract; 2+ counts an area if a typical 2, 3 or 4-bedroom fits.' : 'Price: local price per sq ft × the typical size of a home with that many bedrooms nearby; 2+ counts an area if a typical 2, 3 or 4+ bedroom fits.') + '</div>') + '</div>';
 }
 // Scanline fill of polygons onto the grid (even-odd, so holes stay empty)
 function rasterize(features, valFn, G, out) {
@@ -1377,7 +1377,10 @@ function computeSpot() {
     if (spotRaster.costKey !== costTag) {       // the typical rent or price for this many bedrooms
       var bi = SPOT.budget === 'rent' ? SPOT.beds : SPOT.beds - 1;
       spotRaster.costKey = costTag;
-      spotRaster.cost = rasterize(res[1].features, function(f) { var a = f.properties[SPOT.budget === 'rent' ? 'r' : 'p']; return a ? a[bi] : null; }, G, new Float32Array(n).fill(NaN));
+      spotRaster.cost = rasterize(res[1].features, function(f) {       // the cheapest typical home with at least that many bedrooms
+        var a = f.properties[SPOT.budget === 'rent' ? 'r' : 'p'], best = null;
+        if (a) for (var q = bi; q < a.length; q++) if (a[q] != null && (best == null || a[q] < best)) best = a[q];
+        return best; }, G, new Float32Array(n).fill(NaN));
     }
     if (!spotRaster.park) {
       var P = new Uint8Array(n).fill(255);

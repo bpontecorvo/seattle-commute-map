@@ -143,7 +143,9 @@
   .sw-row i { display: block; height: 11px; }
   .sw-row div:first-child i { border-radius: 3px 0 0 3px; } .sw-row div:last-child i { border-radius: 0 3px 3px 0; }
   .sw-row.solo div[data-m] { cursor: pointer; } .sw-row.solo i { transition: transform .12s, opacity .12s; }
-  .sw-row.solo.on div i { opacity: .35; } .sw-row.solo.on div.hot i { opacity: 1; transform: scaleY(1.45); }
+  .sw-row.solo.on div i { opacity: .35; } .sw-row.solo.on div.hot i, .sw-row.solo.on div.held i { opacity: 1; transform: scaleY(1.45); }
+  .sw-row.solo div.held span::after { content: ' •'; }
+  .sw-row.solo div.held i { box-shadow: 0 0 0 1.5px currentColor; }
   .sw-row.solo.on div.hot span { color: var(--text, inherit); font-weight: 700; }
   .sw-row span { display: block; font-size: 9.5px; color: var(--muted); margin-top: 3px; line-height: 1.15; }
   .grad { height: 11px; border-radius: 3px; margin-top: 7px; }
@@ -789,9 +791,15 @@ function swatches(items, solo) {
 }
 // Hover (or tap) a time on the commute legend: only that ring shows, with its two edges, so one time reads on its own
 var SOLO_FILL = ['ringsA', 'ringsB', 'bike-fill', 'transit-fill'], SOLO_LINE = ['contourA', 'contourB', 'glowA', 'glowB', 'contour-labelA', 'contour-labelB', 'bike-line', 'bike-label', 'transit-line', 'transit-label'];
-var soloBase = null, soloM = null;
+var soloBase = null, soloM = null, soloPin = null;      // soloPin: the time held by a click, kept until clicked again
+function soloMarks() {
+  document.querySelectorAll('.sw-row.solo').forEach(function(r) {
+    r.classList.toggle('on', soloM != null);
+    r.querySelectorAll('div[data-m]').forEach(function(d) { d.classList.toggle('hot', +d.dataset.m === soloM); d.classList.toggle('held', +d.dataset.m === soloPin); });
+  });
+}
 function solo(m) {
-  if (m === soloM) return;
+  if (m === soloM) return soloMarks();
   soloM = m;
   if (!soloBase) { soloBase = {}; SOLO_FILL.concat(SOLO_LINE).forEach(function(id) { if (map.getLayer(id)) soloBase[id] = map.getFilter(id) || null; }); }
   var prev = m == null ? null : MINS[MINS.indexOf(m) - 1] || -1;
@@ -801,10 +809,7 @@ function solo(m) {
     var base = soloBase[id];
     map.setFilter(id, f && base ? ['all', base, f] : f || base);
   });
-  document.querySelectorAll('.sw-row.solo').forEach(function(r) {
-    r.classList.toggle('on', m != null);
-    r.querySelectorAll('div[data-m]').forEach(function(d) { d.classList.toggle('hot', +d.dataset.m === m); });
-  });
+  soloMarks();
 }
 function legendHtml(k) {
   if (k === 'spot') return '<div class="legend panel" data-k="spot" style="--c:' + MODES.spot.color + '"><div class="t">Find my spot</div>' +
@@ -831,15 +836,17 @@ function legendHtml(k) {
     '<div class="about">' + (CFG.info[k] || '') + '</div></div>';
 }
 function renderLegends() {
-  solo(null);
   var keys = RADIO.filter(isOn).concat(CHECK.filter(isOn)).filter(function(k) { return phone || k !== 'spot'; });
   legendsBox.innerHTML = keys.map(legendHtml).join('');
+  if (soloPin != null && !legendsBox.querySelector('div[data-m="' + soloPin + '"]')) soloPin = null;
+  solo(soloPin);
   resizeSoon();
 }
 legendsBox.addEventListener('mouseover', function(e) { if (phone) return; var d = e.target.closest('div[data-m]'); if (d) solo(+d.dataset.m); });
-legendsBox.addEventListener('mouseout', function(e) { if (phone) return; var r = e.target.closest('.sw-row'); if (r && !r.contains(e.relatedTarget)) solo(null); });
+legendsBox.addEventListener('mouseout', function(e) { if (phone) return; var r = e.target.closest('.sw-row'); if (r && !r.contains(e.relatedTarget)) solo(soloPin); });
 legendsBox.addEventListener('click', function(e) {
-  var d = e.target.closest('div[data-m]'); if (d) { solo(soloM === +d.dataset.m ? null : +d.dataset.m); return; }
+  var d = e.target.closest('div[data-m]');
+  if (d) { var m = +d.dataset.m; soloPin = soloPin === m ? null : m; solo(soloPin != null ? soloPin : phone ? null : m); return; }
   var b = e.target.closest('.i'); if (!b) return;
   var k = b.closest('.legend').dataset.k; openInfo[k] = !openInfo[k]; renderLegends();
 });

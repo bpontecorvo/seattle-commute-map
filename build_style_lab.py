@@ -87,7 +87,7 @@ def smooth_areas(cum, res=(0.0011, 0.00075), blur=1.4):
 def ring_set(geoms, tol=0.0002, smooth=False):
     """Rings that fit together exactly: simplify the nested 'within m minutes' areas, then cut each ring as
     the difference of two of them, so neighbors share one edge (no slivers, no overlaps). Contour lines are
-    the edges of the same areas, minus stretches along shorelines and the outside of the data."""
+    the edges of the same areas (labeled with minutes); shorelines and the edge of the data get unlabeled lines (e=1)."""
     ms, G = sorted(geoms), 1e-5                          # everything on a ~1 m grid, so rounding can't break shapes
     raw = {m: unary_union([geoms[k].buffer(0) for k in ms if k <= m]) for m in ms}
     if smooth:
@@ -98,7 +98,7 @@ def ring_set(geoms, tol=0.0002, smooth=False):
         if prev is not None:
             a = shapely.union(a, prev, grid_size=G)         # stays nested after simplifying
         cum[m] = prev = _polys(a)
-    fills, lines, prev = [], [], None
+    fills, lines, prev, drawn, outlines = [], [], None, [], []
     wat = water().buffer(0.0007)                          # ~60 m: shorelines don't get contour lines
     for i, m in enumerate(ms):
         ring = cum[m] if prev is None else _polys(shapely.difference(cum[m], prev, grid_size=G))
@@ -111,6 +111,15 @@ def ring_set(geoms, tol=0.0002, smooth=False):
         for p in getattr(edge, "geoms", [edge]):
             if p.geom_type == "LineString" and p.length > 0.01:
                 lines.append({"type": "Feature", "properties": {"m": m}, "geometry": rnd(p, 5)})
+                drawn.append(p)
+        if not ring.is_empty:
+            outlines.append(ring.boundary)
+    # every other edge of the colored area (shorelines, the edge of the data) gets a line too, without a minutes label
+    rest = unary_union(outlines).difference(unary_union(drawn).buffer(0.00002)) if outlines else GeometryCollection()
+    rest = linemerge([g for g in getattr(rest, "geoms", [rest]) if g.geom_type == "LineString"]) if not rest.is_empty else rest
+    for p in getattr(rest, "geoms", [rest]):
+        if p.geom_type == "LineString" and p.length > 0.0005:
+            lines.append({"type": "Feature", "properties": {"m": 0, "e": 1}, "geometry": rnd(p, 5)})
     return ({"type": "FeatureCollection", "features": fills}, {"type": "FeatureCollection", "features": lines})
 
 

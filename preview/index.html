@@ -423,7 +423,7 @@ function buildStyle() {
   var lineLabel = function(id, src, extra) {
     return L(Object.assign({id: id, type: 'symbol', source: src, layout: {visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 380,
       'text-field': ['concat', ['to-string', ['get', 'm']], ' min'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10.5, 12, 12.5],
-      'text-letter-spacing': 0.06, 'text-max-angle': 28}, paint: {'text-halo-width': 1.6}}, extra || {}));
+      'text-letter-spacing': 0.06, 'text-max-angle': 28}, filter: ['!', ['has', 'e']], paint: {'text-halo-width': 1.6}}, extra || {}));
   };
   var contourW = ['interpolate', ['linear'], ['zoom'], 8, 0.7, 12, 1.4];
   var layers = [
@@ -1122,12 +1122,26 @@ function transitRings(T) {
     }); });
     return out;
   }
+  // ...and the stretches along shorelines, from each ring's own outline, so every edge has a line (no minutes label)
+  function shore(mp) {
+    var out = [];
+    mp.forEach(function(poly) { poly.forEach(function(ring) {
+      var wet = ring.map(function(p) { return nearWater((p[0] - G.x0) / G.dx + 0.5, (p[1] - G.y0) / G.dy + 0.5); }), run = [];
+      ring.forEach(function(p, i) {
+        if (wet[i] || wet[i - 1] || wet[i + 1]) run.push(p);       // one point either side, so it meets the contour line
+        else { if (run.length > 1) out.push(run); run = []; }
+      });
+      if (run.length > 1) out.push(run);
+    }); });
+    return out;
+  }
   var fills = [], lines = [], prev = null;
   MINS.forEach(function(m) {
     var a = areas[m]; if (!a || !a.length) return;
     var ring = a;
     if (prev && PC) { try { ring = PC.difference(a, prev); } catch (e) { ring = a; } }
     fills.push(feat({m: m}, ring)); lines.push({type: 'Feature', properties: {m: m}, geometry: {type: 'MultiLineString', coordinates: edges[m]}}); prev = a;
+    var sh = shore(ring); if (sh.length) lines.push({type: 'Feature', properties: {m: 0, e: 1}, geometry: {type: 'MultiLineString', coordinates: sh}});
   });
   return {fills: fc(fills), lines: fc(lines)};
 }

@@ -332,7 +332,7 @@ var RING_SETS = {
 if (RING_SETS[QS.get('rings')]) { var RS = RING_SETS[QS.get('rings')]; THEMES.dark.rings = RS.dark; THEMES.sat.rings = RS.dark; THEMES.light.rings = RS.light;
   if (QS.get('rings') === 'matched') { THEMES.light.contour = THEMES.light.contourLabel = '#4a1830'; } }
 var theme = 'dark', state = {mode: 'commute', all: false};
-var opK = 1;                                  // layer opacity: 0.1-2, applied to every data fill
+var opK = 1;                                  // layer opacity: 0.1-2, applied to every data fill and its edge lines
 try { opK = Math.max(0.1, Math.min(2, (parseInt(localStorage.getItem('layerOpacity') || '100', 10) || 100) / 100)); } catch (e) {}
 function op(x) { return Math.min(1, x * opK); }
 try { var savedTheme = localStorage.getItem('theme_v1'); if (THEMES[savedTheme]) theme = savedTheme; } catch (e) {}
@@ -374,23 +374,24 @@ function paintFor(T) {
     'pl-district': {'text-color': T.district, 'text-halo-color': T.halo}, 'pl-hood': {'text-color': T.hood, 'text-halo-color': T.halo},
     ringsA: {'fill-color': ringColor(T)}, ringsB: {'fill-color': ringColor(T)}, 'bike-fill': {'fill-color': ringColor(T), 'fill-opacity': op(T.ringOp)},
     'rpz-fill': {'fill-opacity': op(0.28)}, surface: {'raster-opacity': ['interpolate', ['linear'], ['zoom'], 13, op(0.85), 16, op(0.4)]},
-    contourA: {'line-color': T.contour}, contourB: {'line-color': T.contour}, 'bike-line': {'line-color': T.contour, 'line-opacity': T.contourOp},
+    contourA: {'line-color': T.contour}, contourB: {'line-color': T.contour}, 'bike-line': {'line-color': T.contour, 'line-opacity': op(T.contourOp)},
     'contour-labelA': {'text-color': T.contourLabel, 'text-halo-color': T.halo}, 'contour-labelB': {'text-color': T.contourLabel, 'text-halo-color': T.halo},
     'bike-label': {'text-color': T.contourLabel, 'text-halo-color': T.halo},
-    'transit-fill': {'fill-color': ringColor(T), 'fill-opacity': op(T.ringOp)}, 'transit-line': {'line-color': T.contour, 'line-opacity': T.contourOp},
+    'transit-fill': {'fill-color': ringColor(T), 'fill-opacity': op(T.ringOp)}, 'transit-line': {'line-color': T.contour, 'line-opacity': op(T.contourOp)},
     'transit-label': {'text-color': T.contourLabel, 'text-halo-color': T.halo},
     'spot-dim': {'fill-color': T.spotDim}, 'spot-fill': {'fill-color': T.spot, 'fill-opacity': op(0.22)}, 'spot-line': {'line-color': T.spot},
     'spot-glow': {'line-color': T.spot},
-    'transit-routes': {'line-color': T.routes, 'line-opacity': ['case', ['==', ['get', 'rail'], 1], 0.95, 0.3]},
+    'transit-routes': {'line-color': T.routes, 'line-opacity': 0.3},
+    'transit-major-case': {'line-color': T.halo}, 'transit-major-label': {'text-halo-color': T.halo},
     glowA: {'line-color': T.glow}, glowB: {'line-color': T.glow},
     shields: {'text-color': T.shieldText}
   };
-  ['pl-city', 'pl-town', 'pl-district', 'pl-hood', 'road-label', 'water-label', 'contour-labelA', 'contour-labelB', 'bike-label', 'transit-label'].forEach(function(id) {
+  ['pl-city', 'pl-town', 'pl-district', 'pl-hood', 'road-label', 'water-label', 'contour-labelA', 'contour-labelB', 'bike-label', 'transit-label', 'transit-major-label'].forEach(function(id) {
     P[id] = Object.assign(P[id] || {}, {'text-halo-blur': T.haloBlur}); });
   P.hills = Object.assign(P.hills, {'hillshade-exaggeration': state.mode === 'parking' ? 0.5 : T.relief});
   CHORO.forEach(function(k) {
     P[k + '-fill'] = {'fill-opacity': op(T.choroOp), 'fill-color': choroColor(k)};
-    P[k + '-line'] = {'line-color': ['case', ['boolean', ['feature-state', 'hover'], false], T.areaHover, T.areaLine]};
+    P[k + '-line'] = {'line-opacity': op(1), 'line-color': ['case', ['boolean', ['feature-state', 'hover'], false], T.areaHover, T.areaLine]};
   });
   return P;
 }
@@ -426,6 +427,10 @@ function buildStyle() {
       'text-letter-spacing': 0.06, 'text-max-angle': 28}, filter: ['!', ['has', 'e']], paint: {'text-halo-width': 1.6}}, extra || {}));
   };
   var contourW = ['interpolate', ['linear'], ['zoom'], 8, 0.7, 12, 1.4];
+  var K = function(k, a, b) { return ['case', ['==', ['get', 'k'], 'link'], a[0], ['==', ['get', 'k'], 'rr'], a[1], a[2]]; };
+  var majorW = function(d) { return ['interpolate', ['linear'], ['zoom'], 8, K(0, [2 + d, 0.8 + d, 0.6 + d]), 11, K(0, [3 + d, 1.8 + d, 1.2 + d]), 15, K(0, [6 + d, 4 + d, 3 + d])]; };
+  var MAJOR_W = majorW(0);
+  var MAJOR_OP = ['interpolate', ['linear'], ['zoom'], 9.8, K(0, [1, 0, 0]), 11, K(0, [1, 0.95, 0]), 12, K(0, [1, 0.95, 0]), 13, K(0, [1, 0.95, 0.9])];
   var layers = [
     L({id: 'background', type: 'background'}),
     L({id: 'wood', type: 'fill', source: OMT, 'source-layer': 'landcover', filter: ['in', ['get', 'class'], ['literal', ['wood', 'forest']]], paint: {'fill-opacity': 0.7}}),
@@ -464,8 +469,15 @@ function buildStyle() {
     L({id: 'contourA', type: 'line', source: 'lineA', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'contourB', type: 'line', source: 'lineB', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'bike-line', type: 'line', source: 'bikeLines', layout: {visibility: 'none', 'line-join': 'round'}, paint: {'line-width': contourW}}),
-    L({id: 'transit-routes', type: 'line', source: 'transitRoutes', layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round'},
-      paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 9, ['case', ['==', ['get', 'rail'], 1], 1.6, 0.5], 14, ['case', ['==', ['get', 'rail'], 1], 4, 1.6]]}}),
+    L({id: 'transit-routes', type: 'line', source: 'transitRoutes', filter: ['==', ['get', 'k'], 'bus'], layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round'},
+      paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.5, 14, 1.6]}}),
+    // the major lines, in their own colors: Link light rail from far out, RapidRide from mid zoom, streetcars close in
+    L({id: 'transit-major-case', type: 'line', source: 'transitRoutes', filter: ['!=', ['get', 'k'], 'bus'],
+      layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['get', 'z']},
+      paint: {'line-width': majorW(2.5), 'line-opacity': MAJOR_OP}}),
+    L({id: 'transit-major', type: 'line', source: 'transitRoutes', filter: ['!=', ['get', 'k'], 'bus'],
+      layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['get', 'z']},
+      paint: {'line-color': ['get', 'c'], 'line-width': MAJOR_W, 'line-opacity': MAJOR_OP}}),
     L({id: 'transit-line', type: 'line', source: 'transitLines', layout: {visibility: 'none', 'line-join': 'round'}, paint: {'line-width': contourW}}),
     L({id: 'spot-dim', type: 'fill', source: 'spotDim', layout: V}),
     L({id: 'spot-fill', type: 'fill', source: 'spot', layout: V}),
@@ -487,6 +499,12 @@ function buildStyle() {
     lineLabel('contour-labelB', 'lineB', {paint: {'text-halo-width': 1.6, 'text-opacity': 0, 'text-opacity-transition': {duration: 450}}}),
     lineLabel('bike-label', 'bikeLines'),
     lineLabel('transit-label', 'transitLines'),
+    L({id: 'transit-major-label', type: 'symbol', source: 'transitRoutes',
+      filter: ['any', ['==', ['get', 'k'], 'link'], ['all', ['==', ['get', 'k'], 'rr'], ['>=', ['zoom'], 11.5]], ['>=', ['zoom'], 13.5]],
+      layout: {visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 420, 'symbol-sort-key': ['-', 9, ['get', 'z']],
+        'text-field': ['get', 'name'], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 9, 10.5, 14, 13], 'text-letter-spacing': 0.04,
+        'text-max-angle': 30, 'text-padding': 30},
+      paint: {'text-color': ['get', 'c'], 'text-halo-width': 2}}),
     L({id: 'pl-hood', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'hood'], ['<=', ['get', 'z'], ['zoom']]], layout: {
       'text-field': ['get', 'name'], 'text-font': F.m, 'text-size': ['interpolate', ['linear'], ['zoom'], 12, 11, 16, 13.5], 'text-max-width': 8,
       'text-padding': 5, 'text-letter-spacing': 0.01, 'symbol-sort-key': ['get', 'r']}, paint: {'text-halo-width': 1.5}}),
@@ -517,7 +535,7 @@ document.querySelectorAll('#themes button').forEach(function(b) { b.classList.to
 
 // ---------------- Layers: what is on ----------------
 var GROUPS = {drive: ['ringsA', 'ringsB', 'glowA', 'glowB', 'contourA', 'contourB', 'contour-labelA', 'contour-labelB'],
-              bike: ['bike-fill', 'bike-line', 'bike-label'], transit: ['transit-fill', 'transit-routes', 'transit-line', 'transit-label'],
+              bike: ['bike-fill', 'bike-line', 'bike-label'], transit: ['transit-fill', 'transit-routes', 'transit-major-case', 'transit-major', 'transit-line', 'transit-label', 'transit-major-label'],
               spot: ['spot-dim', 'spot-fill', 'spot-glow', 'spot-line'], rpz: ['rpz-fill', 'rpz-line'], sdot: ['sdot'],
               pressure: ['surface', 'blocks', 'blocks-full']};
 CHORO.forEach(function(k) { GROUPS[k] = [k + '-fill', k + '-hatch', k + '-line']; });
@@ -550,9 +568,9 @@ var cur = 'A', stopIdx = 0, customRes = null, approxCache = {}, driveLabel = '';
 function setRingOpacity() {
   var T = THEMES[theme], other = cur === 'A' ? 'B' : 'A', on = isOn('drive');
   map.setPaintProperty('rings' + cur, 'fill-opacity', on ? op(T.ringOp) : 0);
-  map.setPaintProperty('contour' + cur, 'line-opacity', on ? T.contourOp : 0);
+  map.setPaintProperty('contour' + cur, 'line-opacity', on ? op(T.contourOp) : 0);
   map.setPaintProperty('contour-label' + cur, 'text-opacity', on ? 1 : 0);
-  map.setPaintProperty('glow' + cur, 'line-opacity', on ? T.glowOp : 0);
+  map.setPaintProperty('glow' + cur, 'line-opacity', on ? op(T.glowOp) : 0);
   map.setPaintProperty('glow' + other, 'line-opacity', 0);
   map.setPaintProperty('rings' + other, 'fill-opacity', 0);
   map.setPaintProperty('contour' + other, 'line-opacity', 0);
@@ -620,7 +638,7 @@ opa.addEventListener('input', function() {
   opK = +opa.value / 100;
   try { localStorage.setItem('layerOpacity', opa.value); } catch (e) {}
   var P = paintFor(THEMES[theme]);
-  Object.keys(P).forEach(function(id) { if (!map.getLayer(id)) return; ['fill-opacity', 'raster-opacity'].forEach(function(k) { if (P[id][k] != null) map.setPaintProperty(id, k, P[id][k]); }); });
+  Object.keys(P).forEach(function(id) { if (!map.getLayer(id)) return; ['fill-opacity', 'raster-opacity', 'line-opacity'].forEach(function(k) { if (P[id][k] != null) map.setPaintProperty(id, k, P[id][k]); }); });
   setRingOpacity();
 });
 $('#themes').addEventListener('click', function(e) { var b = e.target.closest('button'); if (b) applyTheme(b.dataset.t); });
@@ -751,7 +769,7 @@ function legendHtml(k) {
     title = k === 'drive' ? driveLabel || 'Drive time' : k === 'transit' ? 'Transit to work' : 'Bike to work';
     unit = 'minutes';
     body = swatches(MINS.filter(function(m) { return m <= maxM; }).map(function(m, i) { return {c: THEMES[theme].rings[i], l: m}; }));
-    if (k === 'transit') body += '<div class="note">Estimate for a weekday morning, frequent routes only. See ⓘ.</div>';
+    if (k === 'transit') body += '<div class="note">Estimate for a weekday morning, frequent routes only. See ⓘ.</div><div class="note"><b style="color:#2e9a47">━</b><b style="color:#0a7ec2">━</b><b style="color:#f08a00">━</b> Link light rail &nbsp;<b style="color:#d1272f">━</b> RapidRide &nbsp;<b style="color:#9b4dca">━</b> Streetcar</div>';
   } else if (L.type === 'classes') { unit = L.unit || ''; var pal = FAMILY[k] ? palette(k) : null;
     body = swatches(L.items.map(function(it, i) { return {c: pal ? pal[Math.round(i * (pal.length - 1) / Math.max(1, L.items.length - 1))] : it.c, l: it.l}; })) + (L.hatched ? '<div class="note">Hatched: less reliable (few sales or a wide margin of error).</div>' : ''); }
   else if (L.type === 'gradient') { unit = L.unit || ''; body = '<div class="grad" style="background:linear-gradient(90deg,' + palette(k).join(',') + ')"></div><div class="ends"><span>' + L.lo + '</span><span>' + L.hi + '</span></div>'; }
@@ -1166,8 +1184,19 @@ function ensureTransit() {
     if (!tt.rings) tt.rings = transitRings(tt.T);
     map.getSource('transit').setData(tt.rings.fills);
     map.getSource('transitLines').setData(tt.rings.lines);
-    if (!loadedSrc.transitRoutes) { loadedSrc.transitRoutes = 1; map.getSource('transitRoutes').setData(DATA.transit.lines); }
+    if (!loadedSrc.transitRoutes) { loadedSrc.transitRoutes = 1; map.getSource('transitRoutes').setData(majorLines(DATA.transit.lines)); }
   });
+}
+// Link light rail and RapidRide in their own colors (the agencies' line colors); streetcars in one; other buses stay plain
+var LINE_COLORS = {'1 Line': '#2e9a47', '2 Line': '#0a7ec2', 'T Line': '#f08a00'};
+function majorLines(fc) {
+  return {type: 'FeatureCollection', features: fc.features.map(function(f) {
+    var n = f.properties.name || '', p = {rail: f.properties.rail, name: n, k: 'bus', c: '', z: 0};
+    if (LINE_COLORS[n]) { p.k = 'link'; p.c = LINE_COLORS[n]; p.z = 3; }
+    else if (/^[A-Z] Line$/.test(n)) { p.k = 'rr'; p.c = '#d1272f'; p.z = 2; p.name = 'RapidRide ' + n[0]; }
+    else if (/streetcar/i.test(n)) { p.k = 'car'; p.c = '#9b4dca'; p.z = 1; p.name = n.replace('South Lake Union', 'SLU'); }
+    return {type: 'Feature', properties: p, geometry: f.geometry};
+  })};
 }
 // ---------------- Find my spot: every place that meets all the limits at once ----------------
 var SPOT = {drive: 30, transit: 95, budget: 'rent', rent: 2500, ppsf: 700, park: 0}, spotRes = null, curDrive = null, spotRaster = {};

@@ -178,6 +178,9 @@
   .pin svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); }
   .pin .lab { margin-bottom: 30px; padding: 5px 9px 6px; border-radius: 9px; background: var(--panel); box-shadow: var(--shadow);
     font-size: 12.5px; font-weight: 650; white-space: nowrap; color: var(--ink); }
+  .pin.p2 .lab { margin-bottom: 24px; }
+  .p2-link { all: unset; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 8px; display: inline-block; }
+  .p2-link:hover { color: var(--text, inherit); }
   .pin .lab small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); }
   .dot { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid #14212f; box-shadow: 0 1px 6px rgba(0,0,0,.45); box-sizing: border-box; }
   body.dark .dot { border-color: var(--accent); background: #14212f; }
@@ -282,10 +285,19 @@
   <div class="row"><div class="seg" id="themes"><button data-t="dark" class="on">Night</button><button data-t="light">Paper</button><button data-t="sat">Satellite</button></div></div>
   <div class="row opa"><label for="opa">Layer opacity</label><input id="opa" type="range" min="10" max="200" step="5" value="100" aria-label="Layer opacity"><span class="ends"><span>Lighter</span><span>Darker</span></span></div>
   <div class="row work"><button class="btn" id="work-open">Set work location</button><button class="tour-link" id="tour-open">▶ Take the tour</button></div>
+  <button class="p2-link" id="p2-open">＋ Add a second place</button>
 </div>
 <div id="map"></div>
 <button class="btn workfab" id="work-open-m">Set work location</button>
 <div class="calc" id="calc"></div>
+<div class="modal" id="p2-modal"><div class="box panel">
+  <b>A second place</b>
+  <p>A partner's work, a gym, school: anywhere you go often. Find my spot can then limit the drive and transit there too, and every place card shows the times.</p>
+  <input id="p2-name" type="text" maxlength="30" placeholder="Name, e.g. Gym" autocomplete="off" style="margin-bottom:8px">
+  <input id="p2-input" type="text" placeholder="Address, e.g. 1 Microsoft Way, Redmond" autocomplete="off">
+  <div class="msg" id="p2-msg"></div>
+  <div class="acts"><button class="btn ghost" id="p2-remove">Remove</button><button class="btn ghost" id="p2-drop">Drop on the map instead</button><button class="btn ghost" id="p2-skip">Cancel</button><button class="btn" id="p2-save">Set</button></div>
+</div></div>
 <div class="modal" id="work-modal"><div class="box panel">
   <b>Where do you work?</b>
   <p>Type an address, or close this and drag the pin. Drive, transit and bike times recalculate, up to 60 minutes. The map always opens at 333 Dexter.</p>
@@ -319,7 +331,7 @@ function needStop(key) { return need('t:' + key, 'traffic/' + key + '.js'); }
 
 // ---------------- Themes ----------------
 var THEMES = {
-  light: {land: '#f3efe6', wood: '#e6ead9', park: '#e1e9d3', water: '#c6d8e3', spotWater: '#bcd6e8', spotShore: '#86aac2', waterLine: '#b3c9d6', building: '#e5dfd4', bld3d: '#dcd5c8',
+  light: {land: '#f3efe6', wood: '#e6ead9', park: '#e1e9d3', water: '#c6d8e3', spotWater: '#bcd6e8', p2: '#0e7c86', spotShore: '#86aac2', waterLine: '#b3c9d6', building: '#e5dfd4', bld3d: '#dcd5c8',
     road: '#ffffff', roadCase: '#e2dccf', major: '#ffffff', majorCase: '#d9d0c0', motor: '#fdf7ec', motorCase: '#d6c7ad', rail: '#c9c1b3', boundary: '#b9ad9a',
     shade: 'rgba(90,72,50,.55)', light: 'rgba(255,255,255,.5)',
     city: '#2a241d', town: '#4a4036', district: '#7a6650', hood: '#4f4437', halo: 'rgba(243,239,230,.92)', road_label: '#6e6457', water_label: '#5d7b8f',
@@ -327,7 +339,7 @@ var THEMES = {
     rings: ['#2d0b59', '#5b1a8a', '#8b2c8f', '#b8417f', '#dc6567', '#f08f4f', '#f5b94a', '#f7e39a'], ringOp: 0.5, routes: '#3b2a48', bikeRoute: ['#0f7a3e', '#2f9e5c'], spot: '#0f9d76', spotDim: 'rgba(243,239,230,.78)',
     contour: '#2a1236', contourOp: 0.7, contourLabel: '#2a1236', choroOp: 0.74, glowOp: 0, glow: '#ffffff', haloBlur: 0, relief: 0.22,
     shield: '#ffffff', shieldLine: '#b7aa94', shieldText: '#3b3328'},
-  dark: {land: '#0e151d', wood: '#111c19', park: '#122019', water: '#081d2b', spotWater: '#0f3550', spotShore: '#2e6a8f', waterLine: '#0d2a3c', building: '#18222d', bld3d: '#1f2b38',
+  dark: {land: '#0e151d', wood: '#111c19', park: '#122019', water: '#081d2b', spotWater: '#0f3550', p2: '#5fe3ee', spotShore: '#2e6a8f', waterLine: '#0d2a3c', building: '#18222d', bld3d: '#1f2b38',
     road: '#1b2632', roadCase: '#1b2632', major: '#243241', majorCase: '#243241', motor: '#2e3e50', motorCase: '#2e3e50', rail: '#223040', boundary: '#3a4a5c',
     shade: 'rgba(0,0,0,.6)', light: 'rgba(120,150,185,.22)',
     city: '#f2f5f8', town: '#d5dee8', district: '#8ea3b8', hood: '#c3cfdb', halo: 'rgba(14,21,29,.9)', road_label: '#8193a6', water_label: '#5f86a3',
@@ -399,12 +411,13 @@ function paintFor(T) {
     'spot-glow': {'line-color': T.spot},
     'transit-routes': {'line-color': T.routes, 'line-opacity': 0.3},
     'transit-major-case': {'line-color': T.halo},
+    'p2-line': {'line-color': T.p2, 'line-opacity': op(0.9)}, 'p2-label': {'text-color': T.p2, 'text-halo-color': T.halo},
     'bike-routes-case': {'line-color': T.halo}, 'bike-routes': {'line-color': ['case', ['==', ['get', 't'], 1], T.bikeRoute[0], T.bikeRoute[1]]},
     'bike-routes-label': {'text-color': T.bikeRoute[0], 'text-halo-color': T.halo}, 'transit-major-label': {'text-halo-color': T.halo},
     glowA: {'line-color': T.glow}, glowB: {'line-color': T.glow},
     shields: {'text-color': T.shieldText}
   };
-  ['pl-city', 'pl-town', 'pl-district', 'pl-hood', 'road-label', 'water-label', 'contour-labelA', 'contour-labelB', 'bike-label', 'transit-label', 'transit-major-label', 'bike-routes-label'].forEach(function(id) {
+  ['pl-city', 'pl-town', 'pl-district', 'pl-hood', 'road-label', 'water-label', 'contour-labelA', 'contour-labelB', 'bike-label', 'transit-label', 'transit-major-label', 'bike-routes-label', 'p2-label'].forEach(function(id) {
     P[id] = Object.assign(P[id] || {}, {'text-halo-blur': T.haloBlur}); });
   P.hills = Object.assign(P.hills, {'hillshade-exaggeration': state.mode === 'parking' ? 0.5 : T.relief});
   CHORO.forEach(function(k) {
@@ -424,7 +437,7 @@ function buildStyle() {
           tiles: ['https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png']},
     demhs: {type: 'raster-dem', encoding: 'terrarium', tileSize: 256, maxzoom: 14, tiles: ['https://elevation-tiles-prod.s3.amazonaws.com/terrarium/{z}/{x}/{y}.png']},
     places: {type: 'geojson', data: CFG.places}, bounds: {type: 'geojson', data: CFG.bounds},
-    fillA: {type: 'geojson', data: EMPTY}, fillB: {type: 'geojson', data: EMPTY}, lineA: {type: 'geojson', data: EMPTY}, lineB: {type: 'geojson', data: EMPTY},
+    fillA: {type: 'geojson', data: EMPTY}, fillB: {type: 'geojson', data: EMPTY}, lineA: {type: 'geojson', data: EMPTY}, lineB: {type: 'geojson', data: EMPTY}, p2Lines: {type: 'geojson', data: EMPTY},
     bike: {type: 'geojson', data: EMPTY}, bikeLines: {type: 'geojson', data: EMPTY}, bikeRoutes: {type: 'geojson', data: EMPTY},
     spot: {type: 'geojson', data: EMPTY, tolerance: 0.12}, spotDim: {type: 'geojson', data: EMPTY, tolerance: 0.12},
     transit: {type: 'geojson', data: EMPTY, tolerance: 0.12}, transitLines: {type: 'geojson', data: EMPTY, tolerance: 0.2}, transitRoutes: {type: 'geojson', data: EMPTY},
@@ -488,6 +501,8 @@ function buildStyle() {
     L({id: 'glowA', type: 'line', source: 'lineA', layout: {'line-join': 'round'}, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 6], 'line-blur': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 5], 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'glowB', type: 'line', source: 'lineB', layout: {'line-join': 'round'}, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 6], 'line-blur': ['interpolate', ['linear'], ['zoom'], 8, 3, 12, 5], 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'contourA', type: 'line', source: 'lineA', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
+    L({id: 'p2-line', type: 'line', source: 'p2Lines', layout: {'line-join': 'round'},
+      paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 1, 12, 1.8], 'line-dasharray': [2.2, 1.6]}}),
     L({id: 'contourB', type: 'line', source: 'lineB', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'bike-line', type: 'line', source: 'bikeLines', layout: {visibility: 'none', 'line-join': 'round'}, paint: {'line-width': contourW}}),
     // major bike routes (OpenStreetMap): regional trails from far out, city greenways and protected lanes closer in
@@ -534,6 +549,9 @@ function buildStyle() {
         'text-max-angle': 30, 'text-padding': 30},
       paint: {'text-halo-width': 2}}),
     lineLabel('transit-label', 'transitLines'),
+    L({id: 'p2-label', type: 'symbol', source: 'p2Lines', layout: {'symbol-placement': 'line', 'symbol-spacing': 420,
+      'text-field': ['concat', ['get', 'name'], ' ', ['to-string', ['get', 'm']]], 'text-font': F.b, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 10, 12, 12],
+      'text-max-angle': 28}, paint: {'text-halo-width': 1.8}}),
     L({id: 'transit-major-label', type: 'symbol', source: 'transitRoutes',
       filter: ['any', ['==', ['get', 'k'], 'link'], ['all', ['==', ['get', 'k'], 'rr'], ['>=', ['zoom'], 11.5]]],
       layout: {visibility: 'none', 'symbol-placement': 'line', 'symbol-spacing': 420, 'symbol-sort-key': ['-', 9, ['get', 'z']],
@@ -569,7 +587,7 @@ document.body.classList.toggle('dark', theme !== 'light');
 document.querySelectorAll('#themes button').forEach(function(b) { b.classList.toggle('on', b.dataset.t === theme); });
 
 // ---------------- Layers: what is on ----------------
-var GROUPS = {drive: ['ringsA', 'ringsB', 'glowA', 'glowB', 'contourA', 'contourB', 'contour-labelA', 'contour-labelB'],
+var GROUPS = {drive: ['ringsA', 'ringsB', 'glowA', 'glowB', 'contourA', 'contourB', 'contour-labelA', 'contour-labelB', 'p2-line', 'p2-label'],
               bike: ['bike-fill', 'bike-routes-case', 'bike-routes', 'bike-line', 'bike-label', 'bike-routes-label'], transit: ['transit-fill', 'transit-major-case', 'transit-major', 'transit-line', 'transit-label', 'transit-major-label'],
               spot: ['spot-dim', 'spot-water', 'spot-shore', 'spot-fill', 'spot-glow', 'spot-line'], rpz: ['rpz-fill', 'rpz-line'], sdot: ['sdot'],
               pressure: ['surface', 'blocks', 'blocks-full']};
@@ -638,6 +656,7 @@ function stopTitle(st) { return st.none ? 'Drive, no traffic' : (st.dir === 'to'
 var drawSeq = 0;
 function showStop(i) {
   stopIdx = i;
+  if (typeof p2 !== 'undefined' && p2.drive) { p2Draw(); spotRaster.d2 = null; }
   var st = STOPS[i], my = ++drawSeq;
   driveLabel = stopTitle(st) + (customRes ? ' (approx.)' : '');
   updateTimeline();
@@ -1123,7 +1142,8 @@ function ringsFrom(bands, picks) {
   });
   return out;
 }
-function approxRings(st) {      // a moved pin's empty-road rings, slowed as much as traffic slows trips from 333 Dexter
+function approxRings(st) { return ringsFrom(customRes.drive, picksFor(st)); }
+function picksFor(st) {      // a moved pin's empty-road rings, slowed as much as traffic slows trips from 333 Dexter
   var picks = [], lastT = 0;
   if (st.none) picks = CUSTOM_BANDS.map(function(m) { return {mins: m, t: m}; });
   else CFG.minutes.forEach(function(m) {
@@ -1131,7 +1151,7 @@ function approxRings(st) {      // a moved pin's empty-road rings, slowed as muc
     if (e > DRIVE_TIMES[DRIVE_TIMES.length - 1] + 2.5 || t <= lastT) return;
     picks.push({mins: m, t: t}); lastT = t;
   });
-  return ringsFrom(customRes.drive, picks);
+  return picks;
 }
 // ---------------- Transit (estimate): computed here, for wherever the pin is ----------------
 // Works backward from work: walk from stops near work, then rides on frequent routes (wait = half the gap between
@@ -1275,7 +1295,9 @@ function majorLines(fc) {
 // ---------------- Find my spot: every place that meets all the limits at once ----------------
 var SPOT = {drive: 30, transit: 95, budget: 'rent', beds: 1, rent: 2500, price: 900000, park: 0}, spotRes = null, curDrive = null, spotRaster = {};
 try { Object.assign(SPOT, JSON.parse(localStorage.getItem('spot_v1') || '{}')); } catch (e) {}
-var SPOT_ANY = {drive: 70, transit: 95, rent: 5000, price: 3000000};
+var SPOT_ANY = {drive: 70, transit: 95, rent: 5000, price: 3000000, drive2: 70, transit2: 95};
+if (SPOT.drive2 == null) SPOT.drive2 = 40;
+if (SPOT.transit2 == null) SPOT.transit2 = 95;
 if (SPOT.budget === 'buy' && !SPOT.beds) SPOT.beds = 1;
 var BEDS = ['Studio+', '1+', '2+', '3+', '4+'];          // at least that many: an area counts if any size from there up fits
 function bedText() { return SPOT.beds ? SPOT.beds + '+ bedrooms' : 'any size'; }
@@ -1287,6 +1309,8 @@ function spotName() {
   var parts = [];
   if (SPOT.drive < SPOT_ANY.drive) parts.push('Drive ' + SPOT.drive);
   if (SPOT.transit < SPOT_ANY.transit) parts.push('Transit ' + SPOT.transit);
+  if (P2 && SPOT.drive2 < SPOT_ANY.drive2) parts.push(P2.name + ' drive ' + SPOT.drive2);
+  if (P2 && SPOT.transit2 < SPOT_ANY.transit2) parts.push(P2.name + ' transit ' + SPOT.transit2);
   if (SPOT.beds) parts.push(BEDS[SPOT.beds] + ' bed');
   if (SPOT.budget === 'rent' ? SPOT.rent < SPOT_ANY.rent : SPOT.price < SPOT_ANY.price) parts.push(SPOT.budget === 'rent' ? 'Rent $' + SPOT.rent.toLocaleString() : 'Buy ' + spotVal('price').replace('under ', ''));
   if (SPOT.park) parts.push(SPOT.park === 2 ? 'Easy parking' : 'OK parking');
@@ -1307,11 +1331,12 @@ function spotRefresh() { document.querySelectorAll('.spot .saved').forEach(funct
 function spotSave() {
   var inp = document.querySelector('.spot [data-spotname]'), ll = pin.getLngLat();
   spotSaved.unshift({name: (inp && inp.value.trim()) || spotName(), s: Object.assign({}, SPOT), pin: [+ll.lng.toFixed(5), +ll.lat.toFixed(5)],
-                     label: $('.lab span', pinEl).textContent, stop: stopIdx});
+                     label: $('.lab span', pinEl).textContent, stop: stopIdx, p2: P2 ? Object.assign({}, P2) : null});
   spotSaved = spotSaved.slice(0, 12); spotStore(); spotSaving = false; spotRefresh();
 }
 function spotLoad(x) {
   Object.assign(SPOT, x.s); try { localStorage.setItem('spot_v1', JSON.stringify(SPOT)); } catch (e) {}
+  if ('p2' in x) { if (!x.p2) { if (P2) p2Remove(); } else if (!P2 || P2.lng !== x.p2.lng || P2.lat !== x.p2.lat) p2Set(x.p2.name, x.p2.lng, x.p2.lat); else if (P2.name !== x.p2.name) { P2.name = x.p2.name; p2Store(); p2Label(); } }
   var ll = pin.getLngLat(), same = Math.abs(ll.lng - x.pin[0]) < 2e-5 && Math.abs(ll.lat - x.pin[1]) < 2e-5;
   if (x.stop != null && x.stop !== stopIdx && STOPS[x.stop]) showStop(x.stop);
   if (!same) {
@@ -1336,7 +1361,9 @@ function spotHtml() {
   function seg(k, opts) { return '<div class="seg">' + opts.map(function(o) { return '<button data-spotseg="' + k + '" data-v="' + o[0] + '" class="' + (String(SPOT[k]) === String(o[0]) ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>'; }
   var r = spotRes;
   return '<div class="spot">' +
-    slider('drive', 'Drive', 20, 10, hour) + slider('transit', 'Transit', 20, 5, 'estimate') +
+    slider('drive', P2 ? 'Drive to work' : 'Drive', 20, 10, hour) + slider('transit', P2 ? 'Transit to work' : 'Transit', 20, 5, 'estimate') +
+    (P2 ? slider('drive2', 'Drive to ' + esc(P2.name), 20, 10, p2.drive ? 'approx.' : 'calculating…') + slider('transit2', 'Transit to ' + esc(P2.name), 20, 5, 'estimate') :
+      '<button class="p2-link" data-p2add style="margin-top:6px">＋ Add a second place (partner\'s work, gym…)</button>') +
     '<div class="q"><span>Budget</span></div>' + seg('budget', [['rent', 'Rent'], ['buy', 'Buy']]) +
     '<div class="q"><span>Bedrooms</span></div>' + seg('beds', BEDS.map(function(l, i) { return [i, l]; }).filter(function(o) { return SPOT.budget === 'rent' || o[0] > 0; })) +
     (SPOT.budget === 'rent' ? slider('rent', 'Rent', 1000, 100, bedText()) : slider('price', 'Price', 300000, 50000, bedText())) +
@@ -1372,8 +1399,8 @@ function spotSoon() { clearTimeout(spotT); spotT = setTimeout(computeSpot, 140);
 function computeSpot() {
   if (!isOn('spot')) return;
   var my = ++spotSeq, costKey = SPOT.budget === 'rent' ? 'rentsize' : 'ppsf', costTag = costKey + SPOT.beds;
-  var needT = SPOT.transit < SPOT_ANY.transit;
-  Promise.all([needData('transit'), needData(costKey), needT ? transitReady() : null]).then(function(res) {
+  var needT = SPOT.transit < SPOT_ANY.transit, needT2 = !!P2 && SPOT.transit2 < SPOT_ANY.transit2;
+  Promise.all([needData('transit'), needData(costKey), needT ? transitReady() : null, needT2 ? p2Transit() : null]).then(function(res) {
     if (my !== spotSeq || !isOn('spot')) return;
     if (!TR) TR = transitIndex(res[0]);
     var G = TR.G, n = G.nx * G.ny, tt = res[2];
@@ -1391,6 +1418,9 @@ function computeSpot() {
       for (var j = 0; j < G.ny; j++) for (var i = 0; i < G.nx; i++) { var v = parkingAt({lng: G.x0 + i * G.dx, lat: G.y0 + j * G.dy}); if (v != null) P[j * G.nx + i] = v; }
       spotRaster.park = P;
     }
+    var useD2 = !!P2 && !!p2.drive && SPOT.drive2 < SPOT_ANY.drive2, T2 = needT2 ? res[3] : null;
+    if (useD2 && !spotRaster.d2) { var r2 = p2Rings(); spotRaster.d2 = rasterize(r2.map(function(b) { return feat({m: b.mins}, b.coords); }), function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999)); }
+    var D2 = spotRaster.d2;
     var D = spotRaster.drive, C = spotRaster.cost, PK = spotRaster.park, lim = SPOT.budget === 'rent' ? SPOT.rent : SPOT.price;
     var costAny = lim >= SPOT_ANY[SPOT.budget === 'rent' ? 'rent' : 'price'], driveAny = SPOT.drive >= SPOT_ANY.drive;
     var parkMax = SPOT.park == 2 ? 33 : SPOT.park == 1 ? 66 : 999;
@@ -1399,6 +1429,8 @@ function computeSpot() {
       if (!TR.isLand(k)) continue;
       if (!driveAny && !(D && D[k] <= SPOT.drive)) continue;
       if (needT && !(tt.T[k] <= SPOT.transit)) continue;
+      if (useD2 && !(D2[k] <= SPOT.drive2)) continue;
+      if (T2 && !(T2[k] <= SPOT.transit2)) continue;
       if (!costAny && !(C[k] <= lim)) continue;
       if (parkMax < 999 && !(PK[k] < parkMax)) continue;
       M[k] = 1;
@@ -1451,6 +1483,7 @@ document.addEventListener('click', function(e) {
     try { localStorage.setItem('spot_v1', JSON.stringify(SPOT)); } catch (err) {}
     spotRes = spotRes; renderDock(); renderLegends(); computeSpot(); e.stopPropagation(); return;
   }
+  if (e.target.closest('[data-p2add]')) { p2Open(); e.stopPropagation(); return; }
   var sv = e.target.closest('[data-spotsave]');
   if (sv) { var a = sv.dataset.spotsave; if (a === '1') spotSave(); else { spotSaving = a === 'new'; spotRefresh(); } e.stopPropagation(); return; }
   var ld = e.target.closest('[data-spotload]');
@@ -1510,6 +1543,80 @@ pinEl.innerHTML = '<svg width="40" height="50" viewBox="0 0 44 54"><path d="M22 
 var pin = new maplibregl.Marker({element: pinEl, draggable: true, anchor: 'bottom-left', offset: [-20, 0]}).setLngLat(DEFAULT).addTo(map);
 function setPinLabel(t) { $('.lab span', pinEl).textContent = t; }
 setPinLabel(DEFAULT_LABEL);
+
+// ---------------- A second place (partner's work, gym): its own pin, drive and transit times ----------------
+var P2 = null, p2 = {drive: null, T: null, tkey: null}, p2Run = 0, p2Marker = null;
+try { P2 = JSON.parse(localStorage.getItem('place2_v1') || 'null'); } catch (e) {}
+var p2El = document.createElement('div');
+p2El.className = 'pin p2';
+p2El.innerHTML = '<svg width="32" height="40" viewBox="0 0 44 54"><path d="M22 52C22 52 4 33 4 20A18 18 0 1 1 40 20C40 33 22 52 22 52Z" fill="#0e7c86" stroke="#fff" stroke-width="2.5"/>' +
+  '<circle cx="22" cy="20" r="6.5" fill="#fff"/></svg><div class="lab"><span></span><small>Drag to move</small></div>';
+function p2Store() { try { localStorage.setItem('place2_v1', JSON.stringify(P2)); } catch (e) {} }
+function p2Label() { $('.lab span', p2El).textContent = P2 ? P2.name : ''; $('#p2-open').textContent = P2 ? '✎ ' + P2.name + ' (second place)' : '＋ Add a second place'; }
+function p2Set(name, lng, lat) {
+  P2 = {name: name || 'Second place', lng: +lng.toFixed(5), lat: +lat.toFixed(5)}; p2Store();
+  if (!p2Marker) {
+    p2Marker = new maplibregl.Marker({element: p2El, draggable: true, anchor: 'bottom-left', offset: [-16, 0]}).setLngLat([P2.lng, P2.lat]).addTo(map);
+    p2Marker.on('dragstart', function() { closeCard(); });
+    p2Marker.on('dragend', function() { var ll = p2Marker.getLngLat(); P2.lng = +ll.lng.toFixed(5); P2.lat = +ll.lat.toFixed(5); p2Store(); p2Compute(); });
+  } else p2Marker.setLngLat([P2.lng, P2.lat]);
+  p2Label(); p2Compute();
+}
+function p2Remove() {
+  P2 = null; p2Store(); p2Run++; p2.drive = null; p2.T = null; p2.tkey = null;
+  if (p2Marker) { p2Marker.remove(); p2Marker = null; }
+  if (map.getSource('p2Lines')) map.getSource('p2Lines').setData(EMPTY);
+  p2Label(); renderDock(); renderLegends(); spotSoon();
+}
+function p2Compute() {
+  var my = ++p2Run; p2.drive = null; p2.T = null; p2.tkey = null; spotRaster.d2 = null;
+  if (map.getSource('p2Lines')) map.getSource('p2Lines').setData(EMPTY);
+  renderDock(); renderLegends();
+  computeMode('auto', P2.lat, P2.lng, DRIVE_TIMES).then(function(d) {
+    if (my !== p2Run) return;
+    p2.drive = d; p2Draw(); renderDock(); renderLegends(); spotSoon();
+  }).catch(function(err) { if (my === p2Run) alert('Could not calculate drive times to ' + P2.name + ' (' + err.message + ').'); });
+}
+function p2Rings(i) { return p2.drive ? ringsFrom(p2.drive, picksFor(STOPS[i == null ? stopIdx : i])) : null; }
+function p2Draw() {      // the drive limits to the second place, as dashed lines over the main rings
+  if (!p2.drive || !map.getSource('p2Lines')) return;
+  var r = p2Rings();
+  map.getSource('p2Lines').setData(fc(r.filter(function(b) { return b.mins <= 60; }).map(function(b) { return feat({m: b.mins, name: P2.name}, b.area); })));
+}
+function p2Transit() {       // transit times to the second place, on the same grid
+  if (!P2) return Promise.resolve(null);
+  var key = P2.lng + ',' + P2.lat;
+  if (p2.tkey === key) return Promise.resolve(p2.T);
+  return needData('transit').then(function(d) { if (!TR) TR = transitIndex(d); if (P2 && P2.lng + ',' + P2.lat === key) { p2.T = transitTimes(P2.lng, P2.lat); p2.tkey = key; } return p2.T; });
+}
+function p2At(T, ll) { var G = TR.G, i = Math.round((ll.lng - G.x0) / G.dx), j = Math.round((ll.lat - G.y0) / G.dy);
+  if (i < 0 || j < 0 || i >= G.nx || j >= G.ny) return null; var v = T[j * G.nx + i]; return v < 1e8 ? v : null; }
+var p2Modal = $('#p2-modal');
+function p2Open() {
+  $('#p2-name').value = P2 ? P2.name : ''; $('#p2-input').value = ''; $('#p2-msg').textContent = '';
+  $('#p2-remove').style.display = P2 ? '' : 'none'; p2Modal.classList.add('open'); $('#p2-name').focus();
+}
+function p2Close() { p2Modal.classList.remove('open'); }
+$('#p2-open').addEventListener('click', p2Open);
+$('#p2-skip').addEventListener('click', p2Close);
+p2Modal.addEventListener('click', function(e) { if (e.target === p2Modal) p2Close(); });
+$('#p2-remove').addEventListener('click', function() { p2Remove(); p2Close(); });
+$('#p2-drop').addEventListener('click', function() {
+  var c = map.getCenter(); p2Set($('#p2-name').value.trim() || (P2 && P2.name), c.lng, c.lat); p2Close();
+});
+function p2Save() {
+  var name = $('#p2-name').value.trim() || (P2 && P2.name) || 'Second place', q = $('#p2-input').value.trim(), msg = $('#p2-msg');
+  if (!q) { if (P2) { P2.name = name; p2Store(); p2Label(); p2Draw(); renderDock(); p2Close(); } else msg.textContent = 'Type an address, or drop it on the map.'; return; }
+  msg.textContent = 'Finding address…';
+  fetch('https://nominatim.openstreetmap.org/search?format=json&limit=1&countrycodes=us&q=' + encodeURIComponent(q))
+    .then(function(r) { return r.json(); }).then(function(hits) {
+      if (!hits.length) { msg.textContent = 'Address not found. Try adding the city, e.g. "Redmond, WA".'; return; }
+      p2Set(name, parseFloat(hits[0].lon), parseFloat(hits[0].lat)); p2Close();
+      fly({center: [P2.lng, P2.lat], zoom: Math.min(map.getZoom(), 10.5), pitch: 0, bearing: 0});
+    }).catch(function() { msg.textContent = 'Could not reach the address service. Try again.'; });
+}
+$('#p2-save').addEventListener('click', p2Save);
+['#p2-name', '#p2-input'].forEach(function(id) { $(id).addEventListener('keydown', function(e) { if (e.key === 'Enter') p2Save(); if (e.key === 'Escape') p2Close(); e.stopPropagation(); }); });
 function shortAddress(a) {
   if (!a) return null;
   var street = [a.house_number, a.road].filter(Boolean).join(' '), place = a.neighbourhood || a.suburb || a.city || a.town || '';
@@ -1612,6 +1719,7 @@ function openCard(ll) {
     '<h4>Drive to work, by hour</h4><div class="drive"><div class="muted">Loading…</div></div>' +
     '<div class="grid" style="margin-top:10px"><div class="kv"><span>Bike to work</span><b class="bikev">…</b></div>' +
     '<div class="kv"><span>Transit <small>(estimate)</small></span><b class="transitv">…</b></div>' +
+    (P2 ? '<div class="kv"><span>Drive to ' + esc(P2.name) + ' <small>(approx.)</small></span><b class="p2dv">…</b></div><div class="kv"><span>Transit to ' + esc(P2.name) + '</span><b class="p2tv">…</b></div>' : '') +
     '<div class="kv"><span>Street parking</span><b>' + plabel + '</b>' + (p == null ? '' : '<small>busier than ' + p + '% of blocks</small>') + '</div></div>' +
     '<h4>Cost</h4><div class="grid cost"><div class="muted">Loading…</div></div>';
   $('.x', card).onclick = closeCard;
@@ -1622,6 +1730,11 @@ function openCard(ll) {
   if (customBike) $('.bikev', card).textContent = bikeB == null ? 'over 60 min' : bandText(bikeB);
   else needData('bike').then(function(d) { if (card === mine) $('.bikev', card).textContent = (function(b) { return b == null ? 'over 90 min' : bandText(b); })(bandAt(d.fills, ll)); });
   transitReady().then(function(tt) { if (card === mine) $('.transitv', card).textContent = transitText(tt.at(ll.lng, ll.lat)); });
+  if (P2) {
+    if (p2.drive) { var b2 = bandAt(fc(p2Rings().map(function(b) { return feat({m: b.mins}, b.coords); })), ll); $('.p2dv', card).textContent = b2 == null ? 'over 60 min' : bandText(b2); }
+    else $('.p2dv', card).textContent = 'calculating…';
+    p2Transit().then(function(T) { if (card === mine && T) $('.p2tv', card).textContent = transitText(p2At(T, ll)); });
+  }
   var keys = [['rentsize', 'Rent, size-adjusted', function(v) { return money(v) + '/mo'; }], ['rent', 'Median rent', function(v) { return money(v) + '/mo'; }],
               ['ppsf', 'Price per sq ft', money], ['home', 'Home value', money]].filter(function(k) { return CFG.legends[k[0]]; });
   Promise.all(keys.map(function(k) { return valueAt(k[0], ll); })).then(function(vals) {
@@ -1702,6 +1815,7 @@ map.on('load', function() {
   });
   showStop(startAt);
   renderDock(); renderLegends(); syncTimeline();
+  if (P2) p2Set(P2.name, P2.lng, P2.lat); else p2Label();
 });
 if (EMBED) {
   document.body.classList.add('embed');

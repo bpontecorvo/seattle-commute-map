@@ -127,6 +127,17 @@
   .spot .seg button { font-size: 11.5px; padding: 3px 0; }
   .spot .res { margin-top: 10px; padding-top: 8px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); }
   .spot .res .n { font-weight: 650; }
+  .spot .saved { margin-top: 9px; padding-top: 8px; border-top: 1px solid var(--line, rgba(127,127,127,.25)); }
+  .spot .saved .row { display: flex; gap: 6px; align-items: center; }
+  .spot .saved input { flex: 1; min-width: 0; font: inherit; font-size: 12px; padding: 4px 7px; border-radius: 7px; border: 1px solid rgba(127,127,127,.4); background: transparent; color: inherit; }
+  .spot .saved .lk { all: unset; cursor: pointer; font-size: 11.5px; font-weight: 650; color: var(--c, #16a37f); }
+  .spot .saved ul { list-style: none; margin: 6px 0 0; padding: 0; }
+  .spot .saved li { display: flex; align-items: center; gap: 4px; margin-top: 3px; }
+  .spot .saved li button[data-spotload] { all: unset; cursor: pointer; flex: 1; min-width: 0; font-size: 11.5px; padding: 3px 8px; border-radius: 7px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; background: color-mix(in srgb, var(--c, #16a37f) 12%, transparent); }
+  .spot .saved li button[data-spotload]:hover { background: color-mix(in srgb, var(--c, #16a37f) 24%, transparent); }
+  .spot .saved li button[data-spotdel] { all: unset; cursor: pointer; padding: 0 5px; opacity: .55; font-size: 13px; }
+  .spot .saved li button[data-spotdel]:hover { opacity: 1; }
   .spot .hits { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 6px; }
   .spot .hits button { all: unset; cursor: pointer; font-size: 11.5px; padding: 3px 9px; border-radius: 99px; background: color-mix(in srgb, var(--c, #16a37f) 22%, transparent);
     border: 1px solid color-mix(in srgb, var(--c, #16a37f) 60%, transparent); }
@@ -814,7 +825,7 @@ function solo(m) {
 function legendHtml(k) {
   if (k === 'spot') return '<div class="legend panel" data-k="spot" style="--c:' + MODES.spot.color + '"><div class="t">Find my spot</div>' +
     '<div class="note" style="margin-top:6px"><span class="ln" style="background:' + THEMES[theme].spot + ';height:10px;opacity:.8"></span>Meets everything you picked</div>' +
-    (phone ? spotHtml() : '') + '<div class="note">Drive at the hour on the timeline · transit is an estimate · cost by block group. About 150 m detail.</div></div>';
+    (phone ? spotHtml() : '') + '<div class="note">Drive at the hour on the timeline · transit is an estimate · cost is the typical rent or price for that many bedrooms. About 150 m detail.</div></div>';
   var L = CFG.legends[k], body = '', title = NAMES[k], unit = '';
   if (k === 'drive' || k === 'bike' || k === 'transit') {
     var maxM = (k === 'drive' && customRes) || (k === 'bike' && customBike) ? 60 : 90;
@@ -1258,14 +1269,60 @@ function majorLines(fc) {
   })};
 }
 // ---------------- Find my spot: every place that meets all the limits at once ----------------
-var SPOT = {drive: 30, transit: 95, budget: 'rent', rent: 2500, ppsf: 700, park: 0}, spotRes = null, curDrive = null, spotRaster = {};
+var SPOT = {drive: 30, transit: 95, budget: 'rent', beds: 1, rent: 2500, price: 900000, park: 0}, spotRes = null, curDrive = null, spotRaster = {};
 try { Object.assign(SPOT, JSON.parse(localStorage.getItem('spot_v1') || '{}')); } catch (e) {}
-var SPOT_ANY = {drive: 70, transit: 95, rent: 4100, ppsf: 1225};
+var SPOT_ANY = {drive: 70, transit: 95, rent: 5000, price: 3000000};
+if (SPOT.budget === 'buy' && !SPOT.beds) SPOT.beds = 1;
+var BEDS = ['Studio', '1', '2', '3', '4+'];
+function bedText() { return SPOT.beds === 4 ? '4+ bedroom' : SPOT.beds ? SPOT.beds + '-bedroom' : 'studio'; }
+// Saved searches: the limits, the work pin and the hour, kept in this browser
+var spotSaved = [], spotSaving = false;
+try { spotSaved = JSON.parse(localStorage.getItem('spot_saved_v1') || '[]') || []; } catch (e) {}
+function spotStore() { try { localStorage.setItem('spot_saved_v1', JSON.stringify(spotSaved)); } catch (e) {} }
+function spotName() {
+  var parts = [];
+  if (SPOT.drive < SPOT_ANY.drive) parts.push('Drive ' + SPOT.drive);
+  if (SPOT.transit < SPOT_ANY.transit) parts.push('Transit ' + SPOT.transit);
+  parts.push(BEDS[SPOT.beds] + (SPOT.beds ? ' bed' : ''));
+  if (SPOT.budget === 'rent' ? SPOT.rent < SPOT_ANY.rent : SPOT.price < SPOT_ANY.price) parts.push(SPOT.budget === 'rent' ? 'Rent $' + SPOT.rent.toLocaleString() : 'Buy ' + spotVal('price').replace('under ', ''));
+  if (SPOT.park) parts.push(SPOT.park === 2 ? 'Easy parking' : 'OK parking');
+  var where = ($('.lab span', pinEl).textContent || '').replace(/^Work · /, '');
+  return (where && where !== 'Calculating…' ? where + ': ' : '') + (parts.join(', ') || 'No limits');
+}
+function savedHtml() {
+  var list = spotSaved.length ? '<ul>' + spotSaved.map(function(x, i) {
+    return '<li><button data-spotload="' + i + '" title="' + esc(x.name) + '">' + esc(x.name) + '</button><button data-spotdel="' + i + '" aria-label="Delete saved search">×</button></li>'; }).join('') + '</ul>' : '';
+  return '<div class="saved">' + (spotSaving ?
+    '<div class="row"><input data-spotname maxlength="60" value="' + esc(spotName()) + '" aria-label="Name this search"><button class="lk" data-spotsave="1">Save</button><button class="lk" data-spotsave="0" style="opacity:.7">Cancel</button></div>' :
+    '<div class="row"><button class="lk" data-spotsave="new">＋ Save this search</button>' + (spotSaved.length ? '<span class="muted" style="margin-left:auto">Saved</span>' : '') + '</div>') +
+    list + '</div>';
+}
+function esc(t) { return String(t).replace(/[&<>"]/g, function(c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
+function spotRefresh() { document.querySelectorAll('.spot .saved').forEach(function(el) { el.outerHTML = savedHtml(); });
+  var inp = document.querySelector('.spot [data-spotname]'); if (inp) { inp.focus(); inp.select(); } }
+function spotSave() {
+  var inp = document.querySelector('.spot [data-spotname]'), ll = pin.getLngLat();
+  spotSaved.unshift({name: (inp && inp.value.trim()) || spotName(), s: Object.assign({}, SPOT), pin: [+ll.lng.toFixed(5), +ll.lat.toFixed(5)],
+                     label: $('.lab span', pinEl).textContent, stop: stopIdx});
+  spotSaved = spotSaved.slice(0, 12); spotStore(); spotSaving = false; spotRefresh();
+}
+function spotLoad(x) {
+  Object.assign(SPOT, x.s); try { localStorage.setItem('spot_v1', JSON.stringify(SPOT)); } catch (e) {}
+  var ll = pin.getLngLat(), same = Math.abs(ll.lng - x.pin[0]) < 2e-5 && Math.abs(ll.lat - x.pin[1]) < 2e-5;
+  if (x.stop != null && x.stop !== stopIdx && STOPS[x.stop]) showStop(x.stop);
+  if (!same) {
+    var isDefault = Math.abs(x.pin[0] - DEFAULT.lng) < 2e-5 && Math.abs(x.pin[1] - DEFAULT.lat) < 2e-5;
+    closeCard();
+    if (isDefault) { runId++; calculating(false); pin.setLngLat(DEFAULT); setPinLabel(DEFAULT_LABEL); restoreOriginal(); }
+    else { pin.setLngLat({lng: x.pin[0], lat: x.pin[1]}); setPinLabel(x.label || 'Your work'); recompute(x.pin[1], x.pin[0]); }
+  }
+  spotRes = null; renderDock(); renderLegends(); computeSpot();
+}
 function spotVal(k) {
   var v = SPOT[k];
   if (v >= SPOT_ANY[k]) return 'Any';
   if (k === 'rent') return 'under $' + v.toLocaleString() + '/mo';
-  if (k === 'ppsf') return 'under $' + v + '/sq ft';
+  if (k === 'price') return 'under ' + (v >= 1e6 ? '$' + (v / 1e6).toFixed(v % 1e6 ? 2 : 0).replace(/0$/, '') + 'M' : '$' + Math.round(v / 1000) + 'k');
   return 'under ' + v + ' min';
 }
 function spotHtml() {
@@ -1277,12 +1334,14 @@ function spotHtml() {
   return '<div class="spot">' +
     slider('drive', 'Drive', 20, 10, hour) + slider('transit', 'Transit', 20, 5, 'estimate') +
     '<div class="q"><span>Budget</span></div>' + seg('budget', [['rent', 'Rent'], ['buy', 'Buy']]) +
-    (SPOT.budget === 'rent' ? slider('rent', 'Rent, size-adjusted', 1200, 100) : slider('ppsf', 'Price per sq ft', 300, 25)) +
+    '<div class="q"><span>Bedrooms</span></div>' + seg('beds', BEDS.map(function(l, i) { return [i, l]; }).filter(function(o) { return SPOT.budget === 'rent' || o[0] > 0; })) +
+    (SPOT.budget === 'rent' ? slider('rent', 'Rent', 1000, 100, 'typical ' + bedText()) : slider('price', 'Price', 300000, 50000, 'typical ' + bedText())) +
     '<div class="q"><span>Street parking</span></div>' + seg('park', [[0, 'Any'], [1, 'Moderate or easier'], [2, 'Easy']]) +
     '<div class="res">' + (!r ? '<span class="muted">Finding matches…</span>' : r.km2 < 0.5 ? '<span class="n">No place meets all of these.</span> <span class="muted">Loosen one limit.</span>' :
       '<span class="n">' + r.km2.toFixed(r.km2 < 10 ? 1 : 0) + ' km² match</span>' + (r.hits.length ? ' <span class="muted">· best fits:</span><div class="hits">' +
       r.hits.map(function(h) { return '<button data-hit="' + h.lng + ',' + h.lat + '">' + h.name + '</button>'; }).join('') + '</div>' : '')) + '</div>' +
-    (phone ? '' : '<div class="muted" style="margin-top:7px">Green areas meet all of these. Transit is an estimate; cost is by block group.</div>') + '</div>';
+    savedHtml() +
+    (phone ? '' : '<div class="muted" style="margin-top:7px">Green areas meet all of these. Transit is an estimate. ' + (SPOT.budget === 'rent' ? 'Rent: census median for that many bedrooms, by tract.' : 'Price: local price per sq ft × the typical size of a home with that many bedrooms nearby.') + '</div>') + '</div>';
 }
 // Scanline fill of polygons onto the grid (even-odd, so holes stay empty)
 function rasterize(features, valFn, G, out) {
@@ -1308,21 +1367,25 @@ var spotSeq = 0, spotT = null;
 function spotSoon() { clearTimeout(spotT); spotT = setTimeout(computeSpot, 140); }
 function computeSpot() {
   if (!isOn('spot')) return;
-  var my = ++spotSeq, costKey = SPOT.budget === 'rent' ? 'rentsize' : 'ppsf';
+  var my = ++spotSeq, costKey = SPOT.budget === 'rent' ? 'rentsize' : 'ppsf', costTag = costKey + SPOT.beds;
   var needT = SPOT.transit < SPOT_ANY.transit;
   Promise.all([needData('transit'), needData(costKey), needT ? transitReady() : null]).then(function(res) {
     if (my !== spotSeq || !isOn('spot')) return;
     if (!TR) TR = transitIndex(res[0]);
     var G = TR.G, n = G.nx * G.ny, tt = res[2];
     if (curDrive && spotRaster.driveSrc !== curDrive) { spotRaster.driveSrc = curDrive; spotRaster.drive = rasterize(curDrive.features, function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999)); }
-    if (spotRaster.costKey !== costKey) { spotRaster.costKey = costKey; spotRaster.cost = rasterize(res[1].features, function(f) { return f.properties.v; }, G, new Float32Array(n).fill(NaN)); }
+    if (spotRaster.costKey !== costTag) {       // the typical rent or price for this many bedrooms
+      var bi = SPOT.budget === 'rent' ? SPOT.beds : SPOT.beds - 1;
+      spotRaster.costKey = costTag;
+      spotRaster.cost = rasterize(res[1].features, function(f) { var a = f.properties[SPOT.budget === 'rent' ? 'r' : 'p']; return a ? a[bi] : null; }, G, new Float32Array(n).fill(NaN));
+    }
     if (!spotRaster.park) {
       var P = new Uint8Array(n).fill(255);
       for (var j = 0; j < G.ny; j++) for (var i = 0; i < G.nx; i++) { var v = parkingAt({lng: G.x0 + i * G.dx, lat: G.y0 + j * G.dy}); if (v != null) P[j * G.nx + i] = v; }
       spotRaster.park = P;
     }
-    var D = spotRaster.drive, C = spotRaster.cost, PK = spotRaster.park, lim = SPOT.budget === 'rent' ? SPOT.rent : SPOT.ppsf;
-    var costAny = lim >= SPOT_ANY[SPOT.budget === 'rent' ? 'rent' : 'ppsf'], driveAny = SPOT.drive >= SPOT_ANY.drive;
+    var D = spotRaster.drive, C = spotRaster.cost, PK = spotRaster.park, lim = SPOT.budget === 'rent' ? SPOT.rent : SPOT.price;
+    var costAny = lim >= SPOT_ANY[SPOT.budget === 'rent' ? 'rent' : 'price'], driveAny = SPOT.drive >= SPOT_ANY.drive;
     var parkMax = SPOT.park == 2 ? 33 : SPOT.park == 1 ? 66 : 999;
     var M = new Float32Array(n);
     for (var k = 0; k < n; k++) {
@@ -1376,10 +1439,17 @@ document.addEventListener('input', function(e) {
 document.addEventListener('click', function(e) {
   var sg = e.target.closest('[data-spotseg]');
   if (sg) {
-    var k = sg.dataset.spotseg; SPOT[k] = k === 'park' ? +sg.dataset.v : sg.dataset.v;
+    var k = sg.dataset.spotseg; SPOT[k] = k === 'park' || k === 'beds' ? +sg.dataset.v : sg.dataset.v;
+    if (k === 'budget' && SPOT.budget === 'buy' && !SPOT.beds) SPOT.beds = 1;
     try { localStorage.setItem('spot_v1', JSON.stringify(SPOT)); } catch (err) {}
     spotRes = spotRes; renderDock(); renderLegends(); computeSpot(); e.stopPropagation(); return;
   }
+  var sv = e.target.closest('[data-spotsave]');
+  if (sv) { var a = sv.dataset.spotsave; if (a === '1') spotSave(); else { spotSaving = a === 'new'; spotRefresh(); } e.stopPropagation(); return; }
+  var ld = e.target.closest('[data-spotload]');
+  if (ld) { var x = spotSaved[+ld.dataset.spotload]; if (x) spotLoad(x); e.stopPropagation(); return; }
+  var dl = e.target.closest('[data-spotdel]');
+  if (dl) { spotSaved.splice(+dl.dataset.spotdel, 1); spotStore(); spotRefresh(); e.stopPropagation(); return; }
   var h = e.target.closest('[data-hit]');
   if (h) { var ll = h.dataset.hit.split(',').map(Number); fly({center: ll, zoom: 13.2, pitch: 0, bearing: 0}); openCard({lng: ll[0], lat: ll[1]}); e.stopPropagation(); }
 }, true);
@@ -1561,7 +1631,9 @@ function openCard(ll) {
     }).catch(function() { if (card === mine) $('h3', card).textContent = 'This spot'; });
 }
 map.on('click', function(e) { if (!tourEl) openCard(e.lngLat); });
-document.addEventListener('keydown', function(e) { if (e.key === 'Escape') { closeCard(); closeModal(); } });
+document.addEventListener('keydown', function(e) {
+  if (e.target.dataset && e.target.dataset.spotname != null) { if (e.key === 'Enter') spotSave(); else if (e.key === 'Escape') { spotSaving = false; spotRefresh(); } e.stopPropagation(); return; }
+  if (e.key === 'Escape') { closeCard(); closeModal(); } });
 
 // ---------------- Tour ----------------
 var tourEl = null, step = 0;
@@ -1576,6 +1648,8 @@ var STEPS = [
    run: function() { stopPlay(); RADIO.forEach(drop); heliDone = true; setMode('parking', {clean: true, fly: false}); helicopter(); }},
   {t: 'What space really costs', p: 'Recent home sales, priced per square foot, so a cheap studio doesn’t look like a bargain next to a family house.',
    run: function() { setMode('cost', {layer: 'ppsf', clean: true}); }},
+  {t: 'Find my spot', p: 'Set your limits: drive and transit time, budget, street parking. Green areas meet all of them at once, and the best-fit neighborhoods are listed. Save a search to come back to it.',
+   run: function() { stopPlay(); stopHeli(); if (stopIdx !== startAt) showStop(startAt); setMode('spot', {clean: true}); fly({center: [-122.25, 47.62], zoom: phone ? 9.6 : 10.2, pitch: 0, bearing: 0}); }},
   {t: 'Now pick a spot', p: 'Click anywhere for a card with drive times by hour, bike time, parking and prices for that place.',
    run: function() { setMode('commute', {layer: 'drive', clean: true}); }}
 ];

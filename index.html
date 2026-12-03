@@ -642,7 +642,6 @@ function setRingOpacity() {
   map.setPaintProperty('contour-label' + other, 'text-opacity', 0);
 }
 function putRings(fills, lines) {
-  curDrive = fills; if (isOn('spot')) spotSoon();
   var nxt = cur === 'A' ? 'B' : 'A';
   map.getSource('fill' + nxt).setData(fills);
   map.getSource('line' + nxt).setData(lines);
@@ -663,11 +662,61 @@ function showStop(i) {
   if (customRes) {
     if (!approxCache[i]) approxCache[i] = approxRings(st);
     var r = approxCache[i];
-    putRings(fc(r.map(function(b) { return feat({m: b.mins}, b.coords); })), fc(r.map(function(b) { return feat({m: b.mins}, b.area); })));
-    renderLegends();
+    putDrive(fc(r.map(function(b) { return feat({m: b.mins}, b.coords); })), fc(r.map(function(b) { return feat({m: b.mins}, b.area); })), my);
     return;
   }
-  needStop(st.key).then(function(d) { if (my === drawSeq && !customRes) { putRings(d.fills, d.lines); renderLegends(); } });
+  needStop(st.key).then(function(d) { if (my === drawSeq && !customRes) putDrive(d.fills, d.lines, my); });
+}
+// Rings to work, to the second place, or to both (each area colored by the longer of the two trips)
+var ringsFor = 'work';
+function rfOn() { return ringsFor !== 'work' && typeof P2 !== 'undefined' && P2 && p2.drive; }
+function putDrive(fills, lines, my) {
+  curDrive = fills; if (isOn('spot')) spotSoon();
+  if (!rfOn()) { putRings(fills, lines); renderLegends(); return; }
+  if (ringsFor === 'p2') {
+    var r = p2Rings();
+    putRings(fc(r.map(function(b) { return feat({m: b.mins}, b.coords); })), fc(r.map(function(b) { return feat({m: b.mins}, b.area); })));
+    renderLegends(); return;
+  }
+  needData('transit').then(function(d) {     // both: on the ~150 m grid, the longer drive in each cell, then traced
+    if (my !== drawSeq) return;
+    if (!TR) TR = transitIndex(d);
+    var G = TR.G, n = G.nx * G.ny;
+    var W = rasterize(fills.features, function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999), true);
+    var P = rasterize(p2Rings().map(function(b) { return feat({m: b.mins}, b.area); }), function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999), true);
+    var F = new Float32Array(n);
+    for (var k = 0; k < n; k++) F[k] = Math.min(120, Math.max(W[k], P[k]));
+    for (var pass = 0; pass < 2; pass++) {           // two light blurs over land, so the 150 m steps round off
+      var B = new Float32Array(n);
+      for (var j = 0; j < G.ny; j++) for (var i = 0; i < G.nx; i++) {
+        var c = j * G.nx + i, sum = 0, w = 0;
+        for (var dj = -1; dj <= 1; dj++) for (var di = -1; di <= 1; di++) {
+          var jj = j + dj, ii = i + di; if (jj < 0 || ii < 0 || jj >= G.ny || ii >= G.nx) continue;
+          var q = jj * G.nx + ii; if (!TR.isLand(q) || F[q] >= 120) continue;     // only cells with both drives
+          var wt = (di && dj) ? 1 : (di || dj) ? 2 : 4; sum += F[q] * wt; w += wt;
+        }
+        B[c] = w && F[c] < 120 ? sum / w : F[c];
+      }
+      F = B;
+    }
+    for (var k2 = 0; k2 < n; k2++) if (!TR.isLand(k2)) F[k2] = 1e9; else F[k2] -= 5;    // edges halfway between band tops (a blurred 35 sits on the 30/40 line)
+    var rr = transitRings(F);
+    putRings(rr.fills, rr.lines); renderLegends();
+  });
+}
+function rfName() { return ringsFor === 'p2' ? P2.name : ringsFor === 'both' ? 'work and ' + P2.name : 'work'; }
+function rfSeg(k) {
+  if (!P2) return '';
+  return '<div class="seg rf" style="margin:6px 0 2px">' + [['work', 'To work'], ['p2', 'To ' + esc(P2.name)], ['both', 'Both']].map(function(o) {
+    return '<button data-rf="' + o[0] + '" class="' + (ringsFor === o[0] ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
+    (ringsFor === 'both' ? '<div class="note">Both: the longer of the two trips, so 30 min means within 30 of each. About 150 m detail.</div>' : '');
+}
+function setRingsFor(v) {
+  ringsFor = v; spotRaster.d2 = null;
+  showStop(stopIdx);
+  if (isOn('transit')) ensureTransit();
+  if (typeof p2 !== 'undefined' && p2.drive) p2Draw();
+  renderLegends();
 }
 function preloadStops() {          // the rest of the hours, one after another, in the background
   var i = 0;
@@ -853,8 +902,9 @@ function legendHtml(k) {
   if (k === 'drive' || k === 'bike' || k === 'transit') {
     var maxM = (k === 'drive' && customRes) || (k === 'bike' && customBike) ? 60 : 90;
     title = k === 'drive' ? driveLabel || 'Drive time' : k === 'transit' ? 'Transit to work' : 'Bike to work';
+    if (P2 && ringsFor !== 'work' && (k === 'drive' || k === 'transit')) title = title.replace(/to work/, 'to ' + esc(rfName())) + (k === 'drive' && !/approx/.test(title) ? ' (approx.)' : '');
     unit = 'minutes';
-    body = swatches(MINS.filter(function(m) { return m <= maxM; }).map(function(m, i) { return {c: THEMES[theme].rings[i], l: m}; }), true);
+    body = (k === 'drive' || k === 'transit' ? rfSeg(k) : '') + swatches(MINS.filter(function(m) { return m <= maxM; }).map(function(m, i) { return {c: THEMES[theme].rings[i], l: m}; }), true);
     if (k === 'bike') { var BR = THEMES[theme].bikeRoute; body += '<div class="note"><b style="color:' + BR[0] + '">━</b> Regional trail &nbsp;<b style="color:' + BR[1] + '">━</b> Greenway or bike lane <span style="opacity:.7">(OpenStreetMap)</span></div>'; }
     if (k === 'transit') body += '<div class="note">Estimate for a weekday morning, frequent routes only. See ⓘ.</div><div class="note"><b style="color:#2e9a47">━</b><b style="color:#0a7ec2">━</b><b style="color:#f08a00">━</b> Link light rail &nbsp;<b style="color:#d1272f">━</b> RapidRide</div>';
   } else if (L.type === 'classes') { unit = L.unit || ''; var pal = FAMILY[k] ? palette(k) : null;
@@ -879,6 +929,7 @@ function renderLegends() {
 legendsBox.addEventListener('mouseover', function(e) { if (phone) return; var d = e.target.closest('div[data-m]'); if (d) solo(+d.dataset.m); });
 legendsBox.addEventListener('mouseout', function(e) { if (phone) return; var r = e.target.closest('.sw-row'); if (r && !r.contains(e.relatedTarget)) solo(soloPin); });
 legendsBox.addEventListener('click', function(e) {
+  var rf = e.target.closest('[data-rf]'); if (rf) { setRingsFor(rf.dataset.rf); return; }
   var d = e.target.closest('div[data-m]');
   if (d) { var m = +d.dataset.m; soloPin = soloPin === m ? null : m; solo(soloPin != null ? soloPin : phone ? null : m); return; }
   var b = e.target.closest('.i'); if (!b) return;
@@ -1247,11 +1298,14 @@ function transitRings(T) {
     }); });
     return out;
   }
-  var fills = [], lines = [], prev = null;
+  // each ring traced on its own from the grid (inside where prev < time <= m), so neighbors share one edge and never overlap
+  var fills = [], lines = [], prev = null, lo = 0;
+  var tv = Array.prototype.map.call(T, function(v) { return Math.min(v, 999); });
   MINS.forEach(function(m) {
-    var a = areas[m]; if (!a || !a.length) return;
-    var ring = a;
-    if (prev && PC) { try { ring = PC.difference(a, prev); } catch (e) { ring = a; } }
+    var a = areas[m], low = lo; lo = m; if (!a || !a.length) return;
+    var g = tv.map(function(v) { return Math.min(v - low, m - v); });
+    var rc = d3.contours().size([G.nx, G.ny]).thresholds([0])(g)[0];
+    var ring = rc ? geo(rc.coordinates) : [];
     fills.push(feat({m: m}, ring)); lines.push({type: 'Feature', properties: {m: m}, geometry: {type: 'MultiLineString', coordinates: edges[m]}}); prev = a;
     var sh = shore(ring); if (sh.length) lines.push({type: 'Feature', properties: {m: 0, e: 1}, geometry: {type: 'MultiLineString', coordinates: sh}});
   });
@@ -1274,10 +1328,20 @@ function transitReady() {     // times for the current pin: {at(lon, lat) -> min
 }
 function transitText(v) { if (v == null || v > 90) return 'over 90 min'; var m = MINS.filter(function(x) { return x >= v; })[0]; return bandText(m); }
 function ensureTransit() {
-  return transitReady().then(function(tt) {
-    if (!tt.rings) tt.rings = transitRings(tt.T);
-    map.getSource('transit').setData(tt.rings.fills);
-    map.getSource('transitLines').setData(tt.rings.lines);
+  return Promise.all([transitReady(), P2 && ringsFor !== 'work' ? p2Transit() : null]).then(function(res) {
+    var tt = res[0], T2 = res[1], rings;
+    if (!T2) { if (!tt.rings) tt.rings = transitRings(tt.T); rings = tt.rings; }
+    else {
+      var key = ringsFor + '|' + p2.tkey + '|' + tt.key;
+      if (p2.trKey !== key) {
+        var F = T2;
+        if (ringsFor === 'both') { F = new Float32Array(T2.length); for (var k = 0; k < F.length; k++) F[k] = Math.max(tt.T[k], T2[k]); }
+        p2.tr = transitRings(F); p2.trKey = key;
+      }
+      rings = p2.tr;
+    }
+    map.getSource('transit').setData(rings.fills);
+    map.getSource('transitLines').setData(rings.lines);
     if (!loadedSrc.transitRoutes) { loadedSrc.transitRoutes = 1; map.getSource('transitRoutes').setData(majorLines(DATA.transit.lines)); }
   });
 }
@@ -1375,7 +1439,7 @@ function spotHtml() {
     (phone ? '' : '<div class="muted" style="margin-top:7px">Green areas meet all of these. Transit is an estimate. ' + (SPOT.budget === 'rent' ? 'Rent: census median by bedrooms, by tract; 2+ counts an area if a typical 2, 3 or 4-bedroom fits.' : 'Price: local price per sq ft × the typical size of a home with that many bedrooms nearby; 2+ counts an area if a typical 2, 3 or 4+ bedroom fits.') + '</div>') + '</div>';
 }
 // Scanline fill of polygons onto the grid (even-odd, so holes stay empty)
-function rasterize(features, valFn, G, out) {
+function rasterize(features, valFn, G, out, keepMin) {      // keepMin: overlapping rings keep the shorter time
   features.forEach(function(f) {
     var v = valFn(f), g = f.geometry; if (v == null || !g) return;
     var polys = g.type === 'Polygon' ? [g.coordinates] : g.type === 'MultiPolygon' ? g.coordinates : [], rows = {};
@@ -1389,7 +1453,7 @@ function rasterize(features, valFn, G, out) {
     }); });
     Object.keys(rows).forEach(function(j) {
       var xs = rows[j].sort(function(a, b) { return a - b; }), base = j * G.nx;
-      for (var q = 0; q + 1 < xs.length; q += 2) for (var i = Math.max(0, Math.ceil(xs[q])); i <= Math.min(G.nx - 1, Math.floor(xs[q + 1])); i++) out[base + i] = v;
+      for (var q = 0; q + 1 < xs.length; q += 2) for (var i = Math.max(0, Math.ceil(xs[q])); i <= Math.min(G.nx - 1, Math.floor(xs[q + 1])); i++) if (!keepMin || v < out[base + i]) out[base + i] = v;
     });
   });
   return out;
@@ -1404,7 +1468,7 @@ function computeSpot() {
     if (my !== spotSeq || !isOn('spot')) return;
     if (!TR) TR = transitIndex(res[0]);
     var G = TR.G, n = G.nx * G.ny, tt = res[2];
-    if (curDrive && spotRaster.driveSrc !== curDrive) { spotRaster.driveSrc = curDrive; spotRaster.drive = rasterize(curDrive.features, function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999)); }
+    if (curDrive && spotRaster.driveSrc !== curDrive) { spotRaster.driveSrc = curDrive; spotRaster.drive = rasterize(curDrive.features, function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999), true); }
     if (spotRaster.costKey !== costTag) {       // the typical rent or price for this many bedrooms
       var bi = SPOT.budget === 'rent' ? SPOT.beds : SPOT.beds - 1;
       spotRaster.costKey = costTag;
@@ -1419,7 +1483,7 @@ function computeSpot() {
       spotRaster.park = P;
     }
     var useD2 = !!P2 && !!p2.drive && SPOT.drive2 < SPOT_ANY.drive2, T2 = needT2 ? res[3] : null;
-    if (useD2 && !spotRaster.d2) { var r2 = p2Rings(); spotRaster.d2 = rasterize(r2.map(function(b) { return feat({m: b.mins}, b.coords); }), function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999)); }
+    if (useD2 && !spotRaster.d2) { var r2 = p2Rings(); spotRaster.d2 = rasterize(r2.map(function(b) { return feat({m: b.mins}, b.area); }), function(f) { return +f.properties.m; }, G, new Float32Array(n).fill(999), true); }
     var D2 = spotRaster.d2;
     var D = spotRaster.drive, C = spotRaster.cost, PK = spotRaster.park, lim = SPOT.budget === 'rent' ? SPOT.rent : SPOT.price;
     var costAny = lim >= SPOT_ANY[SPOT.budget === 'rent' ? 'rent' : 'price'], driveAny = SPOT.drive >= SPOT_ANY.drive;
@@ -1564,6 +1628,7 @@ function p2Set(name, lng, lat) {
 }
 function p2Remove() {
   P2 = null; p2Store(); p2Run++; p2.drive = null; p2.T = null; p2.tkey = null;
+  if (ringsFor !== 'work') { ringsFor = 'work'; showStop(stopIdx); if (isOn('transit')) ensureTransit(); }
   if (p2Marker) { p2Marker.remove(); p2Marker = null; }
   if (map.getSource('p2Lines')) map.getSource('p2Lines').setData(EMPTY);
   p2Label(); renderDock(); renderLegends(); spotSoon();
@@ -1575,11 +1640,13 @@ function p2Compute() {
   computeMode('auto', P2.lat, P2.lng, DRIVE_TIMES).then(function(d) {
     if (my !== p2Run) return;
     p2.drive = d; p2Draw(); renderDock(); renderLegends(); spotSoon();
+    if (ringsFor !== 'work') { showStop(stopIdx); if (isOn('transit')) ensureTransit(); }
   }).catch(function(err) { if (my === p2Run) alert('Could not calculate drive times to ' + P2.name + ' (' + err.message + ').'); });
 }
 function p2Rings(i) { return p2.drive ? ringsFrom(p2.drive, picksFor(STOPS[i == null ? stopIdx : i])) : null; }
 function p2Draw() {      // the drive limits to the second place, as dashed lines over the main rings
   if (!p2.drive || !map.getSource('p2Lines')) return;
+  if (ringsFor !== 'work') { map.getSource('p2Lines').setData(EMPTY); return; }
   var r = p2Rings();
   map.getSource('p2Lines').setData(fc(r.filter(function(b) { return b.mins <= 60; }).map(function(b) { return feat({m: b.mins, name: P2.name}, b.area); })));
 }

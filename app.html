@@ -365,7 +365,8 @@ function needStop(key) { return need('t:' + key, 'traffic/' + key + '.js'); }
 var POI = [['grocery', 'Grocery', '#16b3a3'], ['coffee', 'Coffee', '#b07a4f'], ['gym', 'Gyms & climbing', '#f08a24'], ['park', 'Parks & beaches', '#4caf50'],
            ['transit', 'Light rail & ferry', '#3b82f6'], ['brewery', 'Breweries', '#e3b505'], ['nightlife', 'Bars & nightlife', '#a855f7'], ['date', 'Date spots', '#ec4899']];
 var POI_ON = [];
-try { POI_ON = JSON.parse(localStorage.getItem('poi_v1') || '[]') || []; } catch (e) {}
+POI_ON = POI.map(function(c) { return c[0]; });      // all on to start; your picks are remembered
+try { var poiSaved = JSON.parse(localStorage.getItem('poi_v2')); if (Array.isArray(poiSaved)) POI_ON = poiSaved; } catch (e) {}
 var POI_COLOR = ['match', ['get', 'c']].concat([].concat.apply([], POI.map(function(c) { return [c[0], c[2]]; })), ['#888']);
 function poiFilter() { return ['all', ['in', ['get', 'c'], ['literal', POI_ON.length ? POI_ON : ['none']]], ['any', ['==', ['get', 'r'], 1], ['>=', ['zoom'], 12]]]; }
 
@@ -863,7 +864,7 @@ function poiRender() {
     '</div><div class="note">Well-known places show from far out; zoom in for the rest. Tap a dot for its name. Date spots: viewpoints, theaters, museums, galleries, wine and cocktail bars, dessert. From OpenStreetMap.</div>';
 }
 function poiApply() {
-  try { localStorage.setItem('poi_v1', JSON.stringify(POI_ON)); } catch (e) {}
+  try { localStorage.setItem('poi_v2', JSON.stringify(POI_ON)); } catch (e) {}
   poiRender();
   if (!map.getLayer('poi-dot')) return;
   map.setFilter('poi-dot', poiFilter());

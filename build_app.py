@@ -192,6 +192,8 @@ def main():
     import build_bike_routes
     (OUT / "data" / "bike.js").write_text(js("bike", {"fills": fills, "lines": lines,
                                                       "routes": build_bike_routes.bike_routes()}))
+    import build_poi
+    (OUT / "data" / "poi.js").write_text(js("poi", build_poi.poi()))
     free = [shape for shape in tr["fills"]["free"]["features"]]
     xs = [c[0] for f in free for poly in (f["geometry"]["coordinates"] if f["geometry"]["type"] == "MultiPolygon"
                                           else [f["geometry"]["coordinates"]]) for c in poly[0]]

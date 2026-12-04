@@ -253,7 +253,7 @@
     #map { position: relative; inset: auto; flex: 1 1 auto; min-height: 0; }
     .brand { position: static; width: auto; border-radius: 0; box-shadow: none; padding: 9px 12px 9px; display: flex; align-items: center; gap: 10px; flex: none; }
     .brand h1 { font-size: 14px; flex: 1; line-height: 1.2; }
-    .brand .sub, .brand .row.work, .brand .tour-link, .brand .row.opa { display: none; }
+    .brand .sub, .brand .row.work, .brand .tour-link, .brand .row.opa, .brand .p2btn { display: none; }
     .brand .row { margin: 0; flex: none; }
     .brand .seg { width: 168px; }
     .brand .seg button { font-size: 11.5px; padding: 5px 1px; }
@@ -274,7 +274,8 @@
     .play { width: 36px; height: 36px; } .now b { font-size: 20px; }
     .nonebtn, .tl .approx { display: none !important; }
     .legends { position: static; width: auto; gap: 0; }
-    .legend { box-shadow: none; background: transparent; padding: 6px 12px 0; }
+    .legend { box-shadow: none; background: transparent; padding: 8px 12px 2px; }
+    body { overflow-x: hidden; }
     .legend .note { display: none; }
     .place { left: 8px; right: 8px; top: auto; bottom: 10px; width: auto; max-height: 72%; }
     .tour { left: 8px; right: 8px; top: 8px; width: auto; padding: 14px 16px 12px; }
@@ -816,7 +817,7 @@ function setMode(m, opts) {
 
 var dock = document.createElement('div');
 dock.className = 'dock';
-if (phone) { dock.innerHTML = '<div class="tabs"></div><div class="chiprow"></div><div class="slot"></div><div class="legends"></div>'; document.body.appendChild(dock); }
+if (phone) { dock.innerHTML = '<div class="tabs"></div><div class="chiprow"></div><div class="legends"></div><div class="slot"></div>'; document.body.appendChild(dock); }
 else document.body.appendChild(dock);
 function chipHtml(m, c) {
   var chk = CHECK.indexOf(c[0]) >= 0, on = isOn(c[0]);

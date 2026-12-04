@@ -368,7 +368,7 @@ var POI_ON = [];
 POI_ON = POI.map(function(c) { return c[0]; });      // all on to start; your picks are remembered
 try { var poiSaved = JSON.parse(localStorage.getItem('poi_v2')); if (Array.isArray(poiSaved)) POI_ON = poiSaved; } catch (e) {}
 var POI_COLOR = ['match', ['get', 'c']].concat([].concat.apply([], POI.map(function(c) { return [c[0], c[2]]; })), ['#888']);
-function poiFilter() { return ['all', ['in', ['get', 'c'], ['literal', POI_ON.length ? POI_ON : ['none']]], ['any', ['==', ['get', 'r'], 1], ['>=', ['zoom'], 12]]]; }
+function poiFilter() { return ['all', ['in', ['get', 'c'], ['literal', POI_ON.length ? POI_ON.slice() : ['none']]], ['any', ['==', ['get', 'r'], 1], ['>=', ['zoom'], 12]]]; }
 
 // ---------------- Themes ----------------
 var THEMES = {

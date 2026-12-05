@@ -1,0 +1,41 @@
+# Publishes app.html to seattlecommutemap.com when it changes on main.
+# The page = app.html + the config already in the live index.html (tools/regen.py), so no keys or raw data are needed here.
+# Data changes (traffic, census, places, ...) are still built and published from the Mac.
+name: Publish site
+on:
+  push:
+    branches: [main]
+    paths: [app.html, tools/regen.py]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: publish-site
+  cancel-in-progress: false
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with: {path: src}
+      - name: Check out the live site (without the big folders)
+        run: |
+          git clone -q --depth 1 --branch gh-pages --filter=blob:none --sparse \
+            "https://x-access-token:${{ github.token }}@github.com/${{ github.repository }}.git" site
+          git -C site sparse-checkout set --no-cone '/index.html'
+      - name: Build the page
+        run: python3 src/tools/regen.py src/app.html site/index.html
+      - name: Key check
+        env:
+          TOMTOM_KEY: ${{ secrets.TOMTOM_KEY }}
+          MAPILLARY_KEY: ${{ secrets.MAPILLARY_KEY }}
+        run: src/tools/keycheck.sh site/index.html
+      - name: Publish
+        run: |
+          cd site
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          if git diff --quiet; then echo "no change"; exit 0; fi
+          git commit -qam "Publish app.html from ${GITHUB_SHA::7}"
+          for i in 1 2 3; do git push -q origin gh-pages && exit 0; git pull -q --rebase origin gh-pages; done
+          exit 1

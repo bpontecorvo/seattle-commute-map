@@ -18,7 +18,7 @@
 <script src="polygon-clipping.js"></script>
 <script src="d3-contour.js"></script>
 <style>
-  :root { --ui: "Inter", system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
+  :root { --ui: system-ui, -apple-system, "Segoe UI", Roboto, Arial, sans-serif;
     --panel: rgba(255,255,255,.95); --ink: #14212f; --muted: #5b6674; --line: #e3e7ec; --chip: #eef1f5; --chip-h: #e2e7ee;
     --accent: #1d4f86; --accent-ink: #fff; --shadow: 0 2px 6px rgba(20,33,47,.10), 0 10px 30px rgba(20,33,47,.16); --bad: #a8283c; }
   body.dark { --panel: rgba(17,25,36,.9); --ink: #eef3f8; --muted: #9fb0c2; --line: #2a3848; --chip: #223142; --chip-h: #2b3d52;
@@ -209,6 +209,9 @@
   .modal input { width: 100%; box-sizing: border-box; padding: 9px 11px; font: 14px var(--ui); border-radius: 9px; border: 1px solid var(--line);
     background: var(--chip); color: var(--ink); }
   .modal .msg { font-size: 12px; color: var(--bad); min-height: 16px; margin-top: 5px; }
+  .modal .about p { color: var(--ink); font-size: 13px; }
+  .modal .about p.fine { color: var(--muted); font-size: 11.5px; }
+  .modal .about a { color: inherit; }
   .modal .acts { display: flex; gap: 8px; justify-content: flex-end; margin-top: 8px; flex-wrap: wrap; }
 
   /* Place card */
@@ -318,11 +321,11 @@
 <body class="dark">
 <div class="brand panel">
   <h1>Seattle Housing, Parking &amp; Commute</h1>
-  <div class="sub">If you work here, where should you live? Commute by hour, street parking and what space costs, block by block.</div>
+  <div class="sub">Drive, transit and bike times from your office by hour, with street parking and housing costs on top.</div>
   <div class="row"><div class="seg" id="themes"><button data-t="dark" class="on">Night</button><button data-t="light">Paper</button><button data-t="sat">Satellite</button></div></div>
   <div class="row opa"><label for="opa">Layer opacity</label><input id="opa" type="range" min="10" max="200" step="5" value="100" aria-label="Layer opacity"><span class="ends"><span>Lighter</span><span>Darker</span></span></div>
-  <div class="row work"><button class="btn" id="work-open">Set work location</button><button class="tour-link" id="tour-open">▶ Take the tour</button></div>
-  <button class="btn ghost p2btn" id="p2-open">＋ Add a second place</button>
+  <div class="row work"><button class="btn" id="work-open">Set work location</button><button class="tour-link" id="tour-open">Take the tour</button></div>
+  <button class="btn ghost p2btn" id="p2-open">Add a second place</button>
 </div>
 <div id="map"></div>
 <button class="btn workfab" id="work-open-m">Set work location</button>
@@ -334,6 +337,15 @@
   <input id="p2-input" type="text" placeholder="Address, e.g. 1 Microsoft Way, Redmond" autocomplete="off">
   <div class="msg" id="p2-msg"></div>
   <div class="acts"><button class="btn ghost" id="p2-remove">Remove</button><button class="btn ghost" id="p2-drop">Click on the map instead</button><button class="btn ghost" id="p2-skip">Cancel</button><button class="btn" id="p2-save">Set</button></div>
+</div></div>
+<div class="modal" id="about-modal"><div class="box panel about">
+  <b>About this map</b>
+  <p>I'm a GIS specialist at Apple Maps and I live in Seattle. Outside work I climb, dance salsa, and spend time with family and friends.</p>
+  <p>I built this to help analyze an ever-tightening Seattle real estate market.</p>
+  <p class="fine">Caveats: transit times are estimated from schedules, not measured. Census rents (2020–2024) lag what landlords ask today. Parking comes from street photos, so some blocks only have a few.</p>
+  <p class="fine">Data: SDOT, U.S. Census, King County Assessor, OpenStreetMap, Mapillary, TomTom. Last updated December 2026.</p>
+  <p class="fine">A personal project, not affiliated with or endorsed by Apple. Found a bug or have an idea? <a href="https://github.com/bpontecorvo/seattle-commute-map/issues" target="_blank" rel="noopener">Open an issue on GitHub</a>.</p>
+  <div class="acts"><button class="btn" id="about-close">Close</button></div>
 </div></div>
 <div class="modal" id="work-modal"><div class="box panel">
   <b>Where do you work?</b>
@@ -366,7 +378,7 @@ function need(name, path) {
 function needData(k) { return need(k, 'data/' + k + '.js'); }
 function needStop(key) { return need('t:' + key, 'traffic/' + key + '.js'); }
 
-// Places (points of interest): categories, used by the style below
+// POI categories (needed by buildStyle)
 var POI = [['grocery', 'Grocery', '#16b3a3'], ['coffee', 'Coffee', '#b07a4f'], ['gym', 'Gyms & climbing', '#f08a24'], ['park', 'Parks & beaches', '#4caf50'],
            ['transit', 'Light rail & ferry', '#3b82f6'], ['brewery', 'Breweries', '#e3b505'], ['nightlife', 'Bars & nightlife', '#a855f7'], ['date', 'Date spots', '#ec4899']];
 var POI_ON = [];
@@ -399,7 +411,7 @@ var THEMES = {
 };
 THEMES.sat = Object.assign({}, THEMES.dark, {city: '#ffffff', town: '#ffffff', district: '#e8eef5', hood: '#ffffff', halo: 'rgba(0,0,0,.75)',
   ringOp: 0.5, contour: '#ffffff', contourOp: 0.7, contourLabel: '#ffffff', choroOp: 0.7});
-// Ring color schemes, for comparing (?rings=matched|same; ?theme=dark|light|sat). The default is 'current'.
+// ring color schemes: ?rings=matched|same, ?theme=dark|light|sat
 var QS = new URLSearchParams(location.search), EMBED = QS.has('embed');
 var RING_SETS = {
   matched: {dark: ['#ff8a5c', '#ff6470', '#f24d84', '#d94592', '#b5449d', '#8d43a0', '#683d94', '#47357d'],
@@ -551,14 +563,14 @@ function buildStyle() {
     L({id: 'contourA', type: 'line', source: 'lineA', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'contourB', type: 'line', source: 'lineB', layout: {'line-join': 'round'}, paint: {'line-width': contourW, 'line-opacity': 0, 'line-opacity-transition': {duration: 450}}}),
     L({id: 'bike-line', type: 'line', source: 'bikeLines', layout: {visibility: 'none', 'line-join': 'round'}, paint: {'line-width': contourW}}),
-    // major bike routes (OpenStreetMap): regional trails from far out, city greenways and protected lanes closer in
+    // OSM bike routes: regional from z9, city routes from z13
     L({id: 'bike-routes-case', type: 'line', source: 'bikeRoutes', layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['-', 3, ['get', 't']]},
       paint: {'line-width': BIKE_W(2.5), 'line-opacity': BIKE_OP}}),
     L({id: 'bike-routes', type: 'line', source: 'bikeRoutes', layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['-', 3, ['get', 't']]},
       paint: {'line-width': BIKE_W(0), 'line-opacity': BIKE_OP}}),
     L({id: 'transit-routes', type: 'line', source: 'transitRoutes', filter: ['==', ['get', 'k'], 'bus'], layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round'},
       paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 9, 0.5, 14, 1.6]}}),
-    // the major lines, in their own colors: Link light rail from far out, RapidRide from mid zoom, streetcars close in
+    // Link + RapidRide in agency colors
     L({id: 'transit-major-case', type: 'line', source: 'transitRoutes', filter: ['in', ['get', 'k'], ['literal', ['link', 'rr']]],
       layout: {visibility: 'none', 'line-join': 'round', 'line-cap': 'round', 'line-sort-key': ['get', 'z']},
       paint: {'line-width': majorW(2.5), 'line-opacity': MAJOR_OP}}),
@@ -567,7 +579,7 @@ function buildStyle() {
       paint: {'line-color': ['get', 'c'], 'line-width': MAJOR_W, 'line-opacity': MAJOR_OP}}),
     L({id: 'transit-line', type: 'line', source: 'transitLines', layout: {visibility: 'none', 'line-join': 'round'}, paint: {'line-width': ['interpolate', ['linear'], ['zoom'], 8, 0.5, 12, 0.9]}}),
     L({id: 'spot-dim', type: 'fill', source: 'spotDim', layout: V}),
-    // the basemap's own water, undimmed, so lakes and the Sound stay readable around the matches
+    // water on top of the dim layer
     L({id: 'spot-water', type: 'fill', source: OMT, 'source-layer': 'water', filter: ['!=', ['get', 'brunnel'], 'tunnel'], layout: V}),
     L({id: 'spot-fill', type: 'fill', source: 'spot', layout: V}),
     L({id: 'spot-glow', type: 'line', source: 'spot', layout: {visibility: 'none', 'line-join': 'round'}, paint: {'line-width': 7, 'line-blur': 6, 'line-opacity': 0.55}}),
@@ -578,7 +590,7 @@ function buildStyle() {
     L({id: 'water-label', type: 'symbol', source: OMT, 'source-layer': 'water_name', minzoom: 8, layout: {'text-field': ['coalesce', ['get', 'name:en'], ['get', 'name']], 'text-font': F.i,
       'text-size': ['interpolate', ['linear'], ['zoom'], 8, 11, 12, 13.5, 16, 15], 'text-letter-spacing': 0.16, 'text-max-width': 6}, paint: {'text-halo-width': 1}}),
     L({id: 'road-label', type: 'symbol', source: OMT, 'source-layer': 'transportation_name', minzoom: 15, layout: {'symbol-placement': 'line', 'text-field': ['get', 'name'], 'text-font': F.m, 'text-size': ['interpolate', ['linear'], ['zoom'], 15, 10.5, 18, 13.5], 'text-letter-spacing': 0.02}, paint: {'text-halo-width': 1.5}}),
-    // Highway shields: I-5, I-90, SR 520 ... (orientation at regional zooms)
+    // highway shields
     L({id: 'shields', type: 'symbol', source: OMT, 'source-layer': 'transportation_name', minzoom: 8, maxzoom: 15.5,
       filter: ['all', ['in', ['get', 'class'], ['literal', ['motorway', 'trunk']]], ['has', 'ref'], ['<=', ['coalesce', ['get', 'ref_length'], 9], 4]], layout: {
       'symbol-placement': 'line', 'symbol-spacing': ['interpolate', ['linear'], ['zoom'], 8, 260, 13, 520], 'text-rotation-alignment': 'viewport', 'icon-rotation-alignment': 'viewport',
@@ -611,7 +623,7 @@ function buildStyle() {
     L({id: 'pl-city', type: 'symbol', source: 'places', filter: ['all', ['==', ['get', 'k'], 'city'], ['<=', ['get', 'z'], ['zoom']]], layout: {
       'text-field': ['get', 'name'], 'text-font': F.x, 'text-size': ['interpolate', ['linear'], ['zoom'], 8, 12.5, 11, 15.5, 14, 19],
       'text-letter-spacing': 0.03, 'text-padding': 8, 'symbol-sort-key': ['get', 'r']}, paint: {'text-halo-width': 1.8}}),
-    // Places: well-known ones from far out, the rest from neighborhood zoom
+    // POIs: r=1 from far out, rest from z12
     L({id: 'poi-dot', type: 'circle', source: 'poi', filter: poiFilter(), layout: {'circle-sort-key': ['-', 3, ['get', 'r']]}, paint: {
       'circle-color': POI_COLOR, 'circle-radius': ['interpolate', ['linear'], ['zoom'], 9, ['case', ['==', ['get', 'r'], 1], 3.5, 2.5], 13, 4.5, 16, 7],
       'circle-stroke-width': ['interpolate', ['linear'], ['zoom'], 9, 0.8, 14, 1.5]}}),
@@ -656,7 +668,7 @@ function vis(k) {
   if (k === 'transit' || k === 'bike') setRoads();
   if (k === 'transit' && on) { ensureTransit(); if (state.mode === 'commute' && map.getZoom() < 10.2) fly({center: [-122.31, 47.62], zoom: phone ? 9.9 : 10.7, pitch: 0, bearing: 0}); }
 }
-// streets go away for transit and bike, so the rail, RapidRide and bike-route lines read on their own
+// hide streets for transit/bike
 function setRoads() {
   var sat = theme === 'sat', m = isOn('transit') || isOn('bike') ? 0 : 1;
   map.setPaintProperty('road-minor-case', 'line-opacity', 0.9 * m);
@@ -716,7 +728,7 @@ function showStop(i) {
   }
   needStop(st.key).then(function(d) { if (my === drawSeq && !customRes) putDrive(d.fills, d.lines, my); });
 }
-// Rings to work, to the second place, or to both (each area colored by the longer of the two trips)
+// rings to work / p2 / both (max of the two)
 var ringsFor = 'work';
 function rfOn() { return ringsFor !== 'work' && typeof P2 !== 'undefined' && P2 && p2.drive; }
 function putDrive(fills, lines, my) {
@@ -755,13 +767,13 @@ function putDrive(fills, lines, my) {
 }
 function rfName() { return ringsFor === 'p2' ? P2.name : ringsFor === 'both' ? 'work and ' + P2.name : 'work'; }
 function placesHtml() {       // Commute card: whose times the rings show
-  if (!P2) return '<div class="places"><button class="p2-link" data-p2add>＋ Add a second place (partner\'s work, gym…)</button></div>';
+  if (!P2) return '<div class="places"><button class="p2-link" data-p2add>Add a second place (partner\'s work, gym…)</button></div>';
   return '<div class="places"><span class="lbl">Times to</span><div class="seg">' + [['work', 'Work'], ['p2', esc(P2.name)], ['both', 'Both']].map(function(o) {
     return '<button data-rf="' + o[0] + '" class="' + (ringsFor === o[0] ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
     (isOn('bike') ? '<div class="muted">Bike times are to work only.</div>' : ringsFor === 'both' ? '<div class="muted">Both: the longer of the two trips.</div>' : '') + '</div>';
 }
 function rfSeg(k) {
-  if (!P2 || !phone) return !P2 && phone ? '<button class="p2-link" data-p2add style="margin:4px 0 2px">＋ Add a second place</button>' :
+  if (!P2 || !phone) return !P2 && phone ? '<button class="p2-link" data-p2add style="margin:4px 0 2px">Add a second place</button>' :
     ringsFor === 'both' ? '<div class="note" style="margin-top:5px">The longer of the two trips, so 30 min means within 30 of each. About 150 m detail.</div>' : '';
   return '<div class="seg rf" style="margin:6px 0 2px">' + [['work', 'To work'], ['p2', 'To ' + esc(P2.name)], ['both', 'Both']].map(function(o) {
     return '<button data-rf="' + o[0] + '" class="' + (ringsFor === o[0] ? 'on' : '') + '">' + o[1] + '</button>'; }).join('') + '</div>' +
@@ -819,11 +831,11 @@ var ICONS = {
   spot: '<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="7.5"/><circle cx="12" cy="12" r="3"/><path d="M12 2.5v3M12 18.5v3M2.5 12h3M18.5 12h3"/></svg>',
   cost: '<svg viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5V19a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1z"/><path d="M13.6 11.2c-.4-.6-1-.9-1.7-.9-.9 0-1.7.5-1.7 1.3 0 1.8 3.5 1 3.5 2.8 0 .8-.8 1.3-1.8 1.3-.8 0-1.5-.4-1.8-1M12 9.4v1M12 15.7v1"/></svg>'};
 var MODES = {
-  commute: {title: 'Commute', hook: 'How far can you get, and when?', color: '#3b82c4', pick: 'drive', chips: [['drive', 'Drive'], ['transit', 'Transit'], ['bike', 'Bike']]},
-  parking: {title: 'Parking', hook: 'Where finding a spot is hard', color: '#c2305a', chips: [['pressure', 'Street pressure'], ['rpz', 'Permit zones'], ['sdot', 'City counts']]},
-  cost: {title: 'Cost', hook: 'What space costs, adjusted for size', color: '#b08a1e', pick: 'ppsf',
+  commute: {title: 'Commute', hook: 'Drive, transit and bike times by hour', color: '#3b82c4', pick: 'drive', chips: [['drive', 'Drive'], ['transit', 'Transit'], ['bike', 'Bike']]},
+  parking: {title: 'Parking', hook: 'How full the curbs get, from street photos', color: '#c2305a', chips: [['pressure', 'Street pressure'], ['rpz', 'Permit zones'], ['sdot', 'City counts']]},
+  cost: {title: 'Cost', hook: 'Rent and sale prices by block', color: '#b08a1e', pick: 'ppsf',
          chips: [['ppsf', '$ per sq ft'], ['rentsize', 'Rent, size-adjusted'], ['rent', 'Median rent'], ['home', 'Home value'], ['income', 'Income'], ['renters', 'Share renting']]},
-  spot: {title: 'Find my spot', short: 'Spot', hook: 'Where your commute, budget and parking all work', color: '#16a37f', chips: []}
+  spot: {title: 'Find my spot', short: 'Spot', hook: 'Filter by commute, budget and parking', color: '#16a37f', chips: []}
 };
 Object.keys(MODES).forEach(function(m) { MODES[m].chips = MODES[m].chips.filter(function(c) { return GROUPS[c[0]]; }); });
 var RAMPS = {commute: function() { return THEMES[theme].rings; }, parking: function() { return CFG.legends.pressure.stops; },
@@ -908,7 +920,7 @@ function poiShow(f) {
   var c = POI.filter(function(x) { return x[0] === f.properties.c; })[0] || ['', ''], ll = f.geometry.coordinates;
   if (poiPop) poiPop.remove();
   poiPop = new maplibregl.Popup({className: 'poipop', closeButton: false, offset: 10, maxWidth: '240px'}).setLngLat(ll)
-    .setHTML('<b>' + esc(f.properties.n) + '</b><small>' + c[1] + '</small><button>Commute &amp; prices here →</button>').addTo(map);
+    .setHTML('<b>' + esc(f.properties.n) + '</b><small>' + c[1] + '</small><button>Commute and prices here</button>').addTo(map);
   poiPop.getElement().querySelector('button').onclick = function() { poiPop.remove(); openCard({lng: ll[0], lat: ll[1]}); };
 }
 map.on('mousemove', function(e) { if (!phone && poiCats().length) map.getCanvas().style.cursor = poiAt(e) ? 'pointer' : ''; });
@@ -931,7 +943,7 @@ function renderDock() {
     row.style.setProperty('--c', M.color);
     row.style.display = M.chips.length ? '' : 'none';
     row.innerHTML = M.chips.map(function(c) { return chipHtml(state.mode, c); }).join('') +
-      (state.mode === 'parking' ? '<button class="chip act heli-chip">▶ Fly-over</button>' : '') + '<button class="chip act tourlink">▶ Tour</button>';
+      (state.mode === 'parking' ? '<button class="chip act heli-chip">Fly-over</button>' : '') + '<button class="chip act tourlink">Tour</button><button class="chip act aboutlink">About</button>';
     resizeSoon();
     return;
   }
@@ -944,7 +956,7 @@ function renderDock() {
       '<div class="ramp" style="background:linear-gradient(90deg,' + RAMPS[m]().join(',') + ')"></div>' +
       '<div class="chips">' + M.chips.map(function(c) { return chipHtml(m, c); }).join('') + '</div>' + (m === 'commute' && on ? placesHtml() : '') + (m === 'spot' && on ? spotHtml() : '') + '</div>';
   });
-  h += '<div class="dock-foot"><button class="link alllink">All layers</button><button class="link tourlink">Take the tour</button></div>';
+  h += '<div class="dock-foot"><button class="link alllink">All layers</button><button class="link aboutlink">About</button><button class="link tourlink">Take the tour</button></div>';
   dock.innerHTML = h;
 }
 var NAMES = {spot: 'Find my spot', drive: 'Drive time', bike: 'Bike to work', transit: 'Transit to work (estimate)', pressure: 'Street parking pressure (photos)', rpz: 'Permit parking zones',
@@ -958,13 +970,14 @@ function allLayersHtml() {
       var chk = CHECK.indexOf(k) >= 0;
       return '<label><input type="' + (chk ? 'checkbox' : 'radio') + '" name="lyr" data-k="' + k + '"' + (isOn(k) ? ' checked' : '') + '>' + NAMES[k] + '</label>';
     }).join('');
-  }).join('') + '</div><div class="dock-foot"><button class="link alllink">← Guided view</button><button class="link tourlink">Take the tour</button></div>';
+  }).join('') + '</div><div class="dock-foot"><button class="link alllink">Back to guided view</button><button class="link tourlink">Take the tour</button></div>';
 }
 dock.addEventListener('click', function(e) {
   var t = e.target;
   var rf = t.closest('[data-rf]'); if (rf) { setRingsFor(rf.dataset.rf); return; }
   if (t.closest('.alllink')) { state.all = !state.all; renderDock(); return; }
   if (t.closest('.tourlink')) { startTour(); return; }
+  if (t.closest('.aboutlink')) { aboutOpen(); return; }
   if (t.closest('.heli-chip')) { helicopter(); return; }
   var inp = t.closest('input[data-k]');
   if (inp) { var k = inp.dataset.k; if (CHECK.indexOf(k) >= 0) { inp.checked ? add(k) : drop(k); } else add(k); return; }
@@ -981,7 +994,7 @@ var openInfo = {};
 function swatches(items, solo) {
   return '<div class="sw-row' + (solo ? ' solo' : '') + '">' + items.map(function(i) { return '<div' + (solo ? ' data-m="' + i.l + '"' : '') + '><i style="background:' + i.c + '"></i><span>' + i.l + '</span></div>'; }).join('') + '</div>';
 }
-// Hover (or tap) a time on the commute legend: only that ring shows, with its two edges, so one time reads on its own
+// legend hover/tap: show one ring only
 var SOLO_FILL = ['ringsA', 'ringsB', 'bike-fill', 'transit-fill'], SOLO_LINE = ['contourA', 'contourB', 'glowA', 'glowB', 'contour-labelA', 'contour-labelB', 'bike-line', 'bike-label', 'transit-line', 'transit-label'];
 var soloBase = null, soloM = null, soloPin = null;      // soloPin: the time held by a click, kept until clicked again
 function soloMarks() {
@@ -1088,7 +1101,7 @@ function syncTimeline() { tl.classList.toggle('hide', !isOn('drive') || state.al
 function stopAt(dir, h) { var k = -1; STOPS.forEach(function(st, i) { if (!st.none && st.dir === dir && st.h === h) k = i; }); return k; }
 
 // ---------------- Helicopter fly-over: Ballard, Fremont, Wallingford, north Lake Union ----------------
-var flyBtn = document.body.appendChild(Object.assign(document.createElement('button'), {className: 'fly panel', textContent: '▶ Helicopter tour of the city'}));
+var flyBtn = document.body.appendChild(Object.assign(document.createElement('button'), {className: 'fly panel', textContent: 'Helicopter tour of the city'}));
 flyBtn.onclick = function() { helicopter(); };
 // Ballard, Greenwood, Northgate, Lake City, U District, Capitol Hill, Central District, Columbia City,
 // Beacon Hill, West Seattle, downtown, Queen Anne, Magnolia, and back: a smooth loop (Catmull-Rom)
@@ -1118,7 +1131,7 @@ function bearingTo(from, to) {
   var x = Math.cos(from[1] * r) * Math.sin(to[1] * r) - Math.sin(from[1] * r) * Math.cos(to[1] * r) * Math.cos((to[0] - from[0]) * r);
   return Math.atan2(y, x) / r;
 }
-// During the fly-over, neighborhood names get bigger, bolder and brighter, so the tour reads like a news map
+// bigger hood labels during fly-over
 function heliLabels(on) {
   var T = THEMES[theme], hoodSize = ['interpolate', ['linear'], ['zoom'], 12, 11, 16, 13.5], distSize = ['interpolate', ['linear'], ['zoom'], 11, 9.5, 14, 11.5];
   if (!map.getLayer('pl-hood')) return;
@@ -1376,7 +1389,7 @@ function transitRings(T) {
   function geo(mp) { return mp.map(function(poly) { return poly.map(function(ring) { return ring.map(function(p) {
     return [+(G.x0 + (p[0] - 0.5) * G.dx).toFixed(5), +(G.y0 + (p[1] - 0.5) * G.dy).toFixed(5)]; }); }); }); }
   var areas = {}, edges = {}; cs.forEach(function(c) { areas[-c.value] = geo(c.coordinates); edges[-c.value] = inland(c.coordinates); });
-  // contour lines without the stretches along shorelines (there the edge is the water, not a travel time)
+  // contours minus shorelines
   function nearWater(x, y) {
     var i0 = Math.floor(x - 0.5), j0 = Math.floor(y - 0.5);
     for (var j = j0 - 1; j <= j0 + 2; j++) for (var i = i0 - 1; i <= i0 + 2; i++)
@@ -1395,7 +1408,7 @@ function transitRings(T) {
     }); });
     return out;
   }
-  // ...and the stretches along shorelines, from each ring's own outline, so every edge has a line (no minutes label)
+  // shoreline edges (unlabeled)
   function shore(mp) {
     var out = [];
     mp.forEach(function(poly) { poly.forEach(function(ring) {
@@ -1408,7 +1421,7 @@ function transitRings(T) {
     }); });
     return out;
   }
-  // each ring traced on its own from the grid (inside where prev < time <= m), so neighbors share one edge and never overlap
+  // trace each band separately so bands don't overlap
   var fills = [], lines = [], prev = null, lo = 0;
   var tv = Array.prototype.map.call(T, function(v) { return Math.min(v, 999); });
   MINS.forEach(function(m) {
@@ -1455,7 +1468,7 @@ function ensureTransit() {
     if (!loadedSrc.transitRoutes) { loadedSrc.transitRoutes = 1; map.getSource('transitRoutes').setData(majorLines(DATA.transit.lines)); }
   });
 }
-// Link light rail and RapidRide in their own colors (the agencies' line colors); streetcars in one; other buses stay plain
+// classify routes: link / rr / car / bus
 var LINE_COLORS = {'1 Line': '#2e9a47', '2 Line': '#0a7ec2', 'T Line': '#f08a00'};
 function majorLines(fc) {
   return {type: 'FeatureCollection', features: fc.features.map(function(f) {
@@ -1475,7 +1488,7 @@ if (SPOT.transit2 == null) SPOT.transit2 = 95;
 if (SPOT.budget === 'buy' && !SPOT.beds) SPOT.beds = 1;
 var BEDS = ['Studio+', '1+', '2+', '3+', '4+'];          // at least that many: an area counts if any size from there up fits
 function bedText() { return SPOT.beds ? SPOT.beds + '+ bedrooms' : 'any size'; }
-// Saved searches: the limits, the work pin and the hour, kept in this browser
+// saved searches (localStorage)
 var spotSaved = [], spotSaving = false;
 try { spotSaved = JSON.parse(localStorage.getItem('spot_saved_v1') || '[]') || []; } catch (e) {}
 function spotStore() { try { localStorage.setItem('spot_saved_v1', JSON.stringify(spotSaved)); } catch (e) {} }
@@ -1496,7 +1509,7 @@ function savedHtml() {
     return '<li><button data-spotload="' + i + '" title="' + esc(x.name) + '">' + esc(x.name) + '</button><button data-spotdel="' + i + '" aria-label="Delete saved search">×</button></li>'; }).join('') + '</ul>' : '';
   return '<div class="saved">' + (spotSaving ?
     '<div class="row"><input data-spotname maxlength="60" value="' + esc(spotName()) + '" aria-label="Name this search"><button class="lk" data-spotsave="1">Save</button><button class="lk" data-spotsave="0" style="opacity:.7">Cancel</button></div>' :
-    '<div class="row"><button class="lk" data-spotsave="new">＋ Save this search</button>' + (spotSaved.length ? '<span class="muted" style="margin-left:auto">Saved</span>' : '') + '</div>') +
+    '<div class="row"><button class="lk" data-spotsave="new">Save this search</button>' + (spotSaved.length ? '<span class="muted" style="margin-left:auto">Saved</span>' : '') + '</div>') +
     list + '</div>';
 }
 function esc(t) { return String(t).replace(/[&<>"]/g, function(c) { return {'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]; }); }
@@ -1537,7 +1550,7 @@ function spotHtml() {
   return '<div class="spot">' +
     slider('drive', P2 ? 'Drive to work' : 'Drive', 20, 10, hour) + slider('transit', P2 ? 'Transit to work' : 'Transit', 20, 5, 'estimate') +
     (P2 ? slider('drive2', 'Drive to ' + esc(P2.name), 20, 10, p2.drive ? 'approx.' : 'calculating…') + slider('transit2', 'Transit to ' + esc(P2.name), 20, 5, 'estimate') :
-      '<button class="p2-link" data-p2add style="margin-top:6px">＋ Add a second place (partner\'s work, gym…)</button>') +
+      '<button class="p2-link" data-p2add style="margin-top:6px">Add a second place (partner\'s work, gym…)</button>') +
     '<div class="q"><span>Budget</span></div>' + seg('budget', [['rent', 'Rent'], ['buy', 'Buy']]) +
     '<div class="q"><span>Bedrooms</span></div>' + seg('beds', BEDS.map(function(l, i) { return [i, l]; }).filter(function(o) { return SPOT.budget === 'rent' || o[0] > 0; })) +
     (SPOT.budget === 'rent' ? slider('rent', 'Rent', 1000, 100, bedText()) : slider('price', 'Price', 300000, 50000, bedText())) +
@@ -1548,7 +1561,7 @@ function spotHtml() {
     savedHtml() +
     (phone ? '' : '<div class="muted" style="margin-top:7px">Green areas meet all of these. Transit is an estimate. ' + (SPOT.budget === 'rent' ? 'Rent: census median by bedrooms, by tract; 2+ counts an area if a typical 2, 3 or 4-bedroom fits.' : 'Price: local price per sq ft × the typical size of a home with that many bedrooms nearby; 2+ counts an area if a typical 2, 3 or 4+ bedroom fits.') + '</div>') + '</div>';
 }
-// Scanline fill of polygons onto the grid (even-odd, so holes stay empty)
+// scanline fill, even-odd
 function rasterize(features, valFn, G, out, keepMin) {      // keepMin: overlapping rings keep the shorter time
   features.forEach(function(f) {
     var v = valFn(f), g = f.geometry; if (v == null || !g) return;
@@ -1609,7 +1622,7 @@ function computeSpot() {
       if (parkMax < 999 && !(PK[k] < parkMax)) continue;
       M[k] = 1;
     }
-    // soften: a 3x3 average, so single stray cells drop out and edges come out smooth
+    // 3x3 smooth
     var S = new Float32Array(n), cells = 0;
     for (var j2 = 1; j2 < G.ny - 1; j2++) for (var i2 = 1; i2 < G.nx - 1; i2++) {
       var b = j2 * G.nx + i2, sum = 0;
@@ -1623,7 +1636,7 @@ function computeSpot() {
     if (geo.length && window.polygonClipping) { try { dim = polygonClipping.difference(world, geo); } catch (e) { dim = world; } }
     map.getSource('spot').setData(fc([feat({}, geo)]));
     map.getSource('spotDim').setData(fc([feat({}, dim)]));
-    // best fits: named places with most of their surroundings matching
+    // best-fit places
     var hits = [], seen = {}, pinLL = pin.getLngLat();
     CFG.places.features.forEach(function(f) {
       var pr = f.properties; if (['hood', 'town'].indexOf(pr.k) < 0 || seen[pr.name]) return;
@@ -1711,7 +1724,7 @@ function restoreOriginal() {
 }
 function workBtns(t) { ['#work-open', '#work-open-m'].forEach(function(s) { var b = $(s); if (b) b.textContent = t; }); }
 
-// The pin: drag it anywhere
+// work pin
 var pinEl = document.createElement('div');
 pinEl.className = 'pin';
 pinEl.innerHTML = '<svg width="40" height="50" viewBox="0 0 44 54"><path d="M22 52C22 52 4 33 4 20A18 18 0 1 1 40 20C40 33 22 52 22 52Z" fill="#14212f" stroke="#fff" stroke-width="2.5"/>' +
@@ -1721,7 +1734,7 @@ var pin = new maplibregl.Marker({element: pinEl, draggable: true, anchor: 'botto
 function setPinLabel(t) { $('.lab span', pinEl).textContent = t; }
 setPinLabel(DEFAULT_LABEL);
 
-// Click a pin (without dragging) for its options
+// pin menu
 var pinPop = null;
 function pinMenu(which) {
   if (pinPop) pinPop.remove();
@@ -1760,7 +1773,7 @@ p2El.className = 'pin p2';
 p2El.innerHTML = '<svg width="32" height="40" viewBox="0 0 44 54"><path d="M22 52C22 52 4 33 4 20A18 18 0 1 1 40 20C40 33 22 52 22 52Z" fill="#0e7c86" stroke="#fff" stroke-width="2.5"/>' +
   '<circle cx="22" cy="20" r="6.5" fill="#fff"/></svg><div class="lab"><span></span><small>Drag to move · click for options</small></div>';
 function p2Store() { try { localStorage.setItem('place2_v1', JSON.stringify(P2)); } catch (e) {} }
-function p2Label() { $('.lab span', p2El).textContent = P2 ? P2.name : ''; $('#p2-open').textContent = P2 ? '✎ Second place: ' + P2.name : '＋ Add a second place (partner\'s work, gym…)'; }
+function p2Label() { $('.lab span', p2El).textContent = P2 ? P2.name : ''; $('#p2-open').textContent = P2 ? 'Second place: ' + P2.name : 'Add a second place (partner\'s work, gym…)'; }
 function p2Set(name, lng, lat, fresh) {
   P2 = {name: name || 'Second place', lng: +lng.toFixed(5), lat: +lat.toFixed(5)}; p2Store();
   if (!p2Marker) {
@@ -1978,7 +1991,7 @@ document.addEventListener('keydown', function(e) {
 // ---------------- Tour ----------------
 var tourEl = null, step = 0;
 var STEPS = [
-  {t: 'Where should you live?', p: 'If you work in South Lake Union, this map weighs three things for every block: the commute, the parking, and what space costs. A 30-second tour.',
+  {t: 'What this map shows', p: 'Commute times from an office in South Lake Union, plus street parking and housing costs, block by block. Seven quick steps.',
    run: function() { setMode('commute', {layer: 'drive', clean: true}); }},
   {t: 'Start at the office', p: 'Everything is measured from this pin. Drag it anywhere, or use Set work location, to make the map yours.',
    run: function() { closeCard(); setTerrainFor('commute'); fly({center: [-122.339, 47.6215], zoom: 13, pitch: 0, bearing: 0}); }},
@@ -1986,7 +1999,7 @@ var STEPS = [
    run: function() { setMode('commute', {layer: 'drive', clean: true}); setTimeout(function() { play(1, stopAt('home', 17), null, 420); }, reduced ? 0 : 1700); }},
   {t: 'Parking, from above', p: 'Street photos counted the parked cars on every block. Brighter means more cars per legal space; red streets were packed in more than one photo.',
    run: function() { stopPlay(); RADIO.forEach(drop); heliDone = true; setMode('parking', {clean: true, fly: false}); helicopter(); }},
-  {t: 'What space really costs', p: 'Recent home sales, priced per square foot, so a cheap studio doesn’t look like a bargain next to a family house.',
+  {t: 'Price per square foot', p: 'Recent home sales, priced per square foot, so a cheap studio doesn’t look like a bargain next to a family house.',
    run: function() { setMode('cost', {layer: 'ppsf', clean: true}); }},
   {t: 'Find my spot', p: 'Set your limits: drive and transit time, budget, street parking. Green areas meet all of them at once, and the best-fit neighborhoods are listed. Save a search to come back to it.',
    run: function() { stopPlay(); stopHeli(); if (stopIdx !== startAt) showStop(startAt); setMode('spot', {clean: true}); fly({center: [-122.25, 47.62], zoom: phone ? 9.6 : 10.2, pitch: 0, bearing: 0}); }},
@@ -2015,12 +2028,17 @@ function startTour() {
 }
 function endTour() { try { localStorage.setItem('tour_v2', '1'); } catch (e) {} stopPlay(); stopHeli(); if (tourEl) tourEl.remove(); tourEl = null; }
 $('#tour-open').addEventListener('click', startTour);
+var aboutModal = $('#about-modal');
+function aboutOpen() { aboutModal.classList.add('open'); }
+$('#about-close').addEventListener('click', function() { aboutModal.classList.remove('open'); });
+aboutModal.addEventListener('click', function(e) { if (e.target === aboutModal) aboutModal.classList.remove('open'); });
+document.addEventListener('keydown', function(e) { if (e.key === 'Escape') aboutModal.classList.remove('open'); });
 
 // ---------------- Start ----------------
 if (phone) $('#map').appendChild($('#work-open-m'));     // the button floats on the map, under the title bar
 map.on('load', function() {
   var attrib = $('.maplibregl-ctrl-attrib'); if (attrib) attrib.classList.remove('maplibregl-compact-show');
-  // diagonal stripes for less reliable areas
+  // hatch = low confidence
   var c = document.createElement('canvas'); c.width = c.height = 8;
   var g = c.getContext('2d'); g.strokeStyle = 'rgba(255,255,255,.6)'; g.lineWidth = 1.3;
   g.beginPath(); g.moveTo(0, 8); g.lineTo(8, 0); g.moveTo(-2, 2); g.lineTo(2, -2); g.moveTo(6, 10); g.lineTo(10, 6); g.stroke();

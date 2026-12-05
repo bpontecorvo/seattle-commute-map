@@ -1,34 +1,32 @@
-# Seattle commute and housing maps
+# seattlecommutemap.com
 
-Maps of bike and drive commute times from 333 Dexter Ave N, Seattle, overlaid with Census block-group data, Zillow ZIP data, Seattle residential parking zones, and how full street parking typically is on each block.
+A map for figuring out where to live in Seattle if you work at a given address. It shows drive times by hour of day (real traffic), transit and bike times, how full street parking gets, and what rent and homes cost, block by block. Live at [seattlecommutemap.com](https://seattlecommutemap.com); the original Leaflet version is still up at [/classic/](https://seattlecommutemap.com/classic/).
 
-## Setup
+I'm a GIS specialist living in Seattle and built this on my own time while looking at the housing market. It's a personal project.
 
-1. Create a Python environment and install the packages:
-   ```
-   python3 -m venv .venv
-   ./.venv/bin/pip install requests folium geopandas pyogrio pyproj branca shapely
-   ```
-2. Get free keys:
-   - OpenRouteService (isochrones): https://openrouteservice.org/dev/#/signup
-   - US Census (demographics): https://api.census.gov/data/key_signup.html
-3. Save each key in a file in this folder (keep these files private, they are git-ignored):
-   - `.ors_key`: the OpenRouteService key on one line
-   - `.census_key`: the Census key on one line
+## How it's put together
 
-## Build the maps
+- `app.html` is the whole front end: MapLibre GL, vanilla JS, no build step.
+- `build_app.py` assembles `app.html` and the data into `output/app/`. That's what gets published to the `gh-pages` branch.
+- `build_*.py` are the data pipelines:
+  - drive-time rings from TomTom traffic (`build_traffic_isochrones.py`)
+  - transit from King County Metro and Sound Transit GTFS (`build_transit.py`)
+  - parking pressure from Mapillary street photos (`build_legal_spaces.py`, `detect_parking_city.py`, `build_parking_surface.py`)
+  - prices from King County Assessor sales (`build_price_per_sqft.py`, `build_bedrooms.py`)
+  - Census ACS (`build_region_bg.py`)
+  - bike routes and places from OpenStreetMap (`build_bike_routes.py`, `build_poi.py`)
+- `tools/preview.sh` serves a local copy with your `app.html`. `tools/smoke.py` loads it at desktop and phone sizes.
 
-Run in this order (the data files are downloaded or built by these scripts):
+API keys (TomTom, Mapillary, OpenRouteService, Census) live in git-ignored dot files (`.tomtom_key` etc.) and raw downloads go in `data/` (also ignored), so a full rebuild needs your own keys. Front-end changes don't: `tools/regen.py` swaps a new `app.html` into the already-built page. Pushing `app.html` to `main` publishes it through a GitHub Action.
 
-1. `python isochrones.py`: bike and drive travel-time bands, 20 to 90 minutes
-2. `python build_zip_summary.py`: Zillow ZIP values within 25 km (needs `data/zillow_zhvi_zip.csv` and `data/zillow_zori_zip.csv` from zillow.com/research/data)
-3. `python build_region_bg.py`: block-group boundaries and Census data (needs the ACS downloads described in that file)
-4. `python build_parking_occupancy.py`: how full street parking is on each block side, from SDOT's Annual Parking Study (no key needed)
-5. Street parking from street photos (needs a free Mapillary token in `.mapillary_key`, git-ignored):
-   - `python build_legal_spaces.py`: legal on-street spaces on every Seattle block side (SDOT Blockface), Mapillary street-level images and object detections (CC BY-SA)
-   - `python detect_parking_city.py`: counts parked cars in Mapillary photos of each block, compares them with legal spaces, and writes each block's cars seen per legal space. Takes about 30 minutes the first time; reruns use the cache in `data/`.
-   - `python build_parking_surface.py`: turns those per-block values into the smooth parking-pressure surface on the map (`output/parking_surface.png`): distance-weighted average over about 250 m, faded where few blocks were photographed, blank more than 300 m from any photo
-   - Optional, Ballard only: `fix_photo_times.py`, `detect_parking.py`, `pilot_select.py`, `mapillary_coverage.py` (photo coverage; no longer shown on the map)
-6. `python plot_combined_map.py`: the combined map, saved to `output/combined_map.html`
+## Caveats
 
-Data sources: U.S. Census Bureau (ACS 5-year 2020–2024, TIGER 2024), Zillow Research (ZHVI, ZORI), City of Seattle SDOT (Restricted Parking Zones, Annual Parking Study 2014–2019, Blockface), OpenRouteService with OpenStreetMap roads.
+- Transit times are estimated from schedules, not measured.
+- Census rents (2020–2024) lag current asking rents.
+- Parking pressure depends on when the street photos were taken, and some blocks have only a few.
+
+## Data
+
+SDOT (blockfaces, parking study 2014–19, RPZs), U.S. Census ACS 2020–2024 and TIGER, King County Assessor, Zillow Research, TomTom, Mapillary (CC BY-SA), OpenStreetMap contributors (ODbL), OpenFreeMap, Valhalla, OpenRouteService, King County Metro and Sound Transit GTFS.
+
+Bugs and ideas: [open an issue](https://github.com/bpontecorvo/seattle-commute-map/issues).

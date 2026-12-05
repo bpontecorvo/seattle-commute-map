@@ -26,7 +26,8 @@ A MapLibre web map: if you work at a pin (default 333 Dexter Ave N), where shoul
 1. **Publishing needs the owner's go-ahead.** Work on a branch and open a pull request, or commit locally. Merge or push to `main` only when the owner says "publish". The owner reviews on the phone, so end with a short plain summary of what changed and how it was tested.
 2. **Never publish or commit an API key.** The keys (`.tomtom_key`, `.mapillary_key`, `.ors_key`, `.census_key`, `.traveltime_keys`) are git-ignored and live only on the Mac. Run `tools/keycheck.sh <files>` before anything goes live; the publish workflow runs it too.
 3. **Don't regenerate data in the cloud.** Without the keys and raw `data/` it can't be done. Changes to data or config (traffic times, census, places, bedrooms) wait for a session on the Mac.
-4. **The repo is public.** Don't put personal details in commits, code or pages.
+4. **The repo is public.** Don't add personal details beyond what the owner wrote for the About panel.
+5. **No AI attribution.** The owner wants commits and pull requests without Co-Authored-By, session links or "Generated with" lines. Keep code comments short and terse.
 
 ## Testing a change
 

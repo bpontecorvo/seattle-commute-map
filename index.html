@@ -249,8 +249,13 @@
 
   /* ---------------- Phones ---------------- */
   /* Places (points of interest) */
-  .poibtn { position: absolute; z-index: 4; left: 306px; top: 12px; font-size: 12.5px; padding: 7px 12px; display: inline-flex; align-items: center; gap: 6px; }
-  .poibtn .n { background: var(--accent); color: var(--accent-ink); border-radius: 999px; font-size: 10.5px; padding: 0 6px; font-weight: 700; }
+  .poibtn { position: absolute; z-index: 4; left: 306px; top: 12px; display: inline-flex; padding: 0; overflow: hidden; border-radius: 999px; }
+  .poibtn button { all: unset; cursor: pointer; font-size: 12.5px; font-weight: 600; padding: 7px 11px; display: inline-flex; align-items: center; gap: 7px; color: var(--ink); }
+  .poibtn button:hover { background: var(--chip-h); }
+  .poibtn .more { padding: 7px 10px; border-left: 1px solid var(--line); font-size: 11px; color: var(--muted); }
+  .poibtn .sw { width: 26px; height: 15px; border-radius: 999px; background: var(--chip); position: relative; transition: background .15s; flex: none; }
+  .poibtn .sw::after { content: ''; position: absolute; left: 2px; top: 2px; width: 11px; height: 11px; border-radius: 50%; background: var(--muted); transition: left .15s, background .15s; }
+  .poibtn.on .sw { background: var(--accent); } .poibtn.on .sw::after { left: 13px; background: var(--accent-ink); }
   .poipanel { position: absolute; z-index: 7; left: 306px; top: 52px; width: 250px; padding: 11px 12px 10px; display: none; }
   .poipanel.open { display: block; }
   .poipanel h4 { margin: 0 0 8px; font-size: 12.5px; display: flex; justify-content: space-between; align-items: baseline; }
@@ -367,8 +372,11 @@ var POI = [['grocery', 'Grocery', '#16b3a3'], ['coffee', 'Coffee', '#b07a4f'], [
 var POI_ON = [];
 POI_ON = POI.map(function(c) { return c[0]; });      // all on to start; your picks are remembered
 try { var poiSaved = JSON.parse(localStorage.getItem('poi_v2')); if (Array.isArray(poiSaved)) POI_ON = poiSaved; } catch (e) {}
+var POI_SHOW = true;      // the Places switch: all on or all off; the ▾ panel picks which kinds
+try { POI_SHOW = localStorage.getItem('poi_show') !== '0'; } catch (e) {}
+function poiCats() { return POI_SHOW ? POI_ON : []; }
 var POI_COLOR = ['match', ['get', 'c']].concat([].concat.apply([], POI.map(function(c) { return [c[0], c[2]]; })), ['#888']);
-function poiFilter() { return ['all', ['in', ['get', 'c'], ['literal', POI_ON.length ? POI_ON.slice() : ['none']]], ['any', ['==', ['get', 'r'], 1], ['>=', ['zoom'], 12]]]; }
+function poiFilter() { return ['all', ['in', ['get', 'c'], ['literal', poiCats().length ? poiCats().slice() : ['none']]], ['any', ['==', ['get', 'r'], 1], ['>=', ['zoom'], 12]]]; }
 
 // ---------------- Themes ----------------
 var THEMES = {
@@ -854,36 +862,45 @@ function setMode(m, opts) {
 }
 
 // ---------------- Places: points of interest to toggle on (OpenStreetMap) ----------------
-var poiBtn = document.createElement('button'), poiPanel = document.createElement('div');
-poiBtn.className = 'btn ghost panel poibtn'; poiPanel.className = 'panel poipanel';
+var poiBtn = document.createElement('div'), poiPanel = document.createElement('div');
+poiBtn.className = 'panel poibtn'; poiPanel.className = 'panel poipanel';
 $('#map').appendChild(poiBtn); $('#map').appendChild(poiPanel);
 function poiRender() {
-  poiBtn.innerHTML = '📍 Places' + (POI_ON.length ? ' <span class="n">' + POI_ON.length + '</span>' : '');
-  poiPanel.innerHTML = '<h4>Show places<button class="clr">' + (POI_ON.length ? 'Clear' : 'Close') + '</button></h4><div class="grid">' + POI.map(function(c) {
+  var on = poiCats().length > 0;
+  poiBtn.classList.toggle('on', on);
+  poiBtn.innerHTML = '<button class="tog" role="switch" aria-checked="' + on + '"><span class="sw"></span>Places</button><button class="more" aria-label="Choose kinds of places">▾</button>';
+  poiPanel.innerHTML = '<h4>Kinds of places<span><button class="allnone">' + (POI_ON.length === POI.length ? 'None' : 'All') + '</button> · <button class="clr">Done</button></span></h4><div class="grid">' + POI.map(function(c) {
     return '<button class="chip' + (POI_ON.indexOf(c[0]) >= 0 ? ' on' : '') + '" data-poi="' + c[0] + '" style="--pc:' + c[2] + '"><i></i>' + c[1] + '</button>'; }).join('') +
     '</div><div class="note">Well-known places show from far out; zoom in for the rest. Tap a dot for its name. Date spots: viewpoints, theaters, museums, galleries, wine and cocktail bars, dessert. From OpenStreetMap.</div>';
 }
 function poiApply() {
-  try { localStorage.setItem('poi_v2', JSON.stringify(POI_ON)); } catch (e) {}
+  try { localStorage.setItem('poi_v2', JSON.stringify(POI_ON)); localStorage.setItem('poi_show', POI_SHOW ? '1' : '0'); } catch (e) {}
   poiRender();
   if (!map.getLayer('poi-dot')) return;
   map.setFilter('poi-dot', poiFilter());
   map.setFilter('poi-label', ['all', poiFilter(), ['any', ['>=', ['zoom'], 14], ['all', ['==', ['get', 'r'], 1], ['>=', ['zoom'], 12]]]]);
-  if (POI_ON.length && !loadedSrc.poi) { loadedSrc.poi = 1; needData('poi').then(function(d) { map.getSource('poi').setData(d); }); }
+  if (poiCats().length && !loadedSrc.poi) { loadedSrc.poi = 1; needData('poi').then(function(d) { map.getSource('poi').setData(d); }); }
 }
-poiBtn.addEventListener('click', function() { poiPanel.classList.toggle('open'); });
+poiBtn.addEventListener('click', function(e) {
+  if (e.target.closest('.more')) { poiPanel.classList.toggle('open'); return; }
+  if (POI_SHOW && POI_ON.length) POI_SHOW = false;
+  else { POI_SHOW = true; if (!POI_ON.length) POI_ON = POI.map(function(c) { return c[0]; }); }
+  poiApply();
+});
 poiPanel.addEventListener('click', function(e) {
-  if (e.target.closest('.clr')) { if (POI_ON.length) POI_ON = []; else poiPanel.classList.remove('open'); poiApply(); return; }
+  if (e.target.closest('.clr')) { poiPanel.classList.remove('open'); return; }
+  if (e.target.closest('.allnone')) { POI_ON = POI_ON.length === POI.length ? [] : POI.map(function(c) { return c[0]; }); POI_SHOW = true; poiApply(); return; }
   var b = e.target.closest('[data-poi]'); if (!b) return;
   var k = b.dataset.poi, i = POI_ON.indexOf(k);
   if (i >= 0) POI_ON.splice(i, 1); else POI_ON.push(k);
+  POI_SHOW = true;
   poiApply();
 });
 poiRender();
 map.on('load', poiApply);
 var poiPop = null;
 function poiAt(e) {
-  if (!POI_ON.length || !map.getLayer('poi-dot')) return null;
+  if (!poiCats().length || !map.getLayer('poi-dot')) return null;
   var r = phone ? 12 : 6, f = map.queryRenderedFeatures([[e.point.x - r, e.point.y - r], [e.point.x + r, e.point.y + r]], {layers: ['poi-dot']});
   return f[0] || null;
 }
@@ -894,7 +911,7 @@ function poiShow(f) {
     .setHTML('<b>' + esc(f.properties.n) + '</b><small>' + c[1] + '</small><button>Commute &amp; prices here →</button>').addTo(map);
   poiPop.getElement().querySelector('button').onclick = function() { poiPop.remove(); openCard({lng: ll[0], lat: ll[1]}); };
 }
-map.on('mousemove', function(e) { if (!phone && POI_ON.length) map.getCanvas().style.cursor = poiAt(e) ? 'pointer' : ''; });
+map.on('mousemove', function(e) { if (!phone && poiCats().length) map.getCanvas().style.cursor = poiAt(e) ? 'pointer' : ''; });
 
 var dock = document.createElement('div');
 dock.className = 'dock';

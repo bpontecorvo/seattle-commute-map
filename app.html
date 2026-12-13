@@ -195,6 +195,7 @@
   .pin .lab small { display: none; }
   .pin:hover .lab small { display: block; }
   .pin.p2 .lab { margin-bottom: 26px; }
+  .pin:not(.p2) .lab { display: none; }
   .places { padding: 0 13px 12px; margin-top: -4px; font-size: 12px; }
   .places .lbl { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
   .places .seg button { font-size: 12px; padding: 4px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -1836,7 +1837,11 @@ pinEl.innerHTML = '<svg width="40" height="50" viewBox="0 0 44 54"><path d="M22 
   '<rect x="17" y="11.5" width="10" height="6" rx="1.5" fill="none" stroke="#fff" stroke-width="2"/><rect x="11.5" y="15" width="21" height="13" rx="2" fill="#fff"/>' +
   '<rect x="11.5" y="20.5" width="21" height="1.6" fill="#14212f"/></svg><div class="lab"><span></span><small>Drag to move</small></div>';
 var pin = new maplibregl.Marker({element: pinEl, draggable: true, anchor: 'bottom-left', offset: [-20, 0]}).setLngLat(DEFAULT).addTo(map);
-function setPinLabel(t) { $('.lab span', pinEl).textContent = t; }
+function setPinLabel(t) {        // no visible label on the work pin; the address shows as the hover tooltip
+  $('.lab span', pinEl).textContent = t;
+  var svg = $('svg', pinEl), tt = $('title', svg) || svg.insertBefore(document.createElementNS('http://www.w3.org/2000/svg', 'title'), svg.firstChild);
+  tt.textContent = t + ' · drag to move, click for options'; pinEl.setAttribute('aria-label', tt.textContent);
+}
 setPinLabel(DEFAULT_LABEL);
 
 // pin menu

@@ -177,8 +177,19 @@
   /* Work pin */
   /* Only the pin itself grabs; the label lets drags through so they pan the map */
   .pin { display: flex; align-items: flex-end; gap: 5px; pointer-events: none; }
-  .pin svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); pointer-events: auto; cursor: grab; }
-  .pin svg:active { cursor: grabbing; }
+  /* Map pans with the grab hand; the pin uses the move cursor, grows on hover and lifts while dragged */
+  .pin { position: relative; }
+  .pin svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); pointer-events: auto; cursor: move;
+    transform-origin: 50% 100%; transition: transform .15s ease, filter .15s ease; }
+  .pin svg:hover { transform: scale(1.1); }
+  .pin.dragging svg { transform: translateY(-10px) scale(1.12); filter: drop-shadow(0 12px 8px rgba(0,0,0,.4)); }
+  .pin .drop { position: absolute; left: 13px; bottom: -3px; width: 14px; height: 6px; border-radius: 50%; background: rgba(0,0,0,.5);
+    box-shadow: 0 0 0 2px rgba(255,255,255,.7); display: none; }
+  .pin.p2 .drop { left: 9px; }
+  .pin.dragging .drop { display: block; }
+  .pin.dragging .lab small { display: block !important; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+  body.pin-drag, body.pin-drag * { cursor: move !important; }
+  @media (prefers-reduced-motion: reduce) { .pin svg { transition: none; } }
   .pin .lab { margin-bottom: 32px; padding: 3px 8px 4px; border-radius: 7px; background: var(--panel); box-shadow: var(--shadow);
     font-size: 11.5px; font-weight: 650; white-space: nowrap; color: var(--ink); opacity: .92; }
   .pin .lab small { display: none; }
@@ -1850,7 +1861,10 @@ document.addEventListener('click', function(e) {
   else if (a === 'reset') $('#work-reset').click();
 });
 function clickable(marker, el, which) {        // a click that wasn't a drag opens the menu
-  var moved = false;
+  var moved = false, hint = $('.lab small', el);
+  el.insertAdjacentHTML('beforeend', '<i class="drop"></i>');
+  marker.on('dragstart', function() { el.classList.add('dragging'); document.body.classList.add('pin-drag'); el.dataset.hint = hint.textContent; hint.textContent = 'Let go to move it here'; });
+  marker.on('dragend', function() { el.classList.remove('dragging'); document.body.classList.remove('pin-drag'); hint.textContent = el.dataset.hint; });
   el.addEventListener('mousedown', function() { moved = false; });
   el.addEventListener('touchstart', function() { moved = false; }, {passive: true});
   marker.on('drag', function() { moved = true; });

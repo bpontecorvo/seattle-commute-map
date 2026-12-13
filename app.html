@@ -288,8 +288,22 @@
     .brand .row { margin: 0; flex: none; }
     .brand .seg { width: 168px; }
     .brand .seg button { font-size: 11.5px; padding: 5px 1px; }
-    .dock { position: static; width: auto; flex: none; gap: 0; padding: 10px 0 calc(8px + env(safe-area-inset-bottom)); background: var(--panel);
-      border-top: 1px solid var(--line); box-shadow: 0 -6px 18px rgba(0,0,0,.12); max-height: 46vh; overflow-y: auto; }
+    /* Bottom sheet: drag the bar (or pull the content down) to slide it away; the map stays full height behind it */
+    .dock { position: fixed; z-index: 7; left: 0; right: 0; top: auto; bottom: 0; width: auto; height: var(--sh, 36dvh); max-height: none;
+      display: flex; flex-direction: column; gap: 0; padding: 0 0 env(safe-area-inset-bottom); box-sizing: border-box; overflow: hidden;
+      background: #fff; border-radius: 18px 18px 0 0; box-shadow: 0 -8px 24px rgba(0,0,0,.28);
+      transition: height .32s cubic-bezier(.2,.8,.2,1); }
+    .dock.drag { transition: none; }
+    body.dark .dock { background: #111924; }
+    .sheet-head { flex: none; padding-bottom: 8px; touch-action: none; cursor: grab; }
+    .grab { height: 22px; display: grid; place-items: center; }
+    .grab::before { content: ''; width: 38px; height: 5px; border-radius: 3px; background: var(--muted); opacity: .45; }
+    .sheet-body { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+    .sheet-in { padding-bottom: 8px; }
+    .fly { bottom: calc(var(--sh, 36dvh) + 12px) !important; }
+    .maplibregl-ctrl-bottom-right, .maplibregl-ctrl-bottom-left { bottom: var(--sh, 36dvh); }
+    body:not(.sheet-drag) .fly, body:not(.sheet-drag) .maplibregl-ctrl-bottom-right, body:not(.sheet-drag) .maplibregl-ctrl-bottom-left {
+      transition: bottom .32s cubic-bezier(.2,.8,.2,1); }
     .tabs { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; padding: 0 8px; }
     .tab { all: unset; box-sizing: border-box; display: flex; align-items: center; justify-content: center; gap: 5px; padding: 6px 2px;
       border-radius: 12px; font-size: 12px; font-weight: 650; background: var(--chip); cursor: pointer; }
@@ -308,10 +322,9 @@
     .legend { box-shadow: none; background: transparent; padding: 8px 12px 2px; }
     body { overflow-x: hidden; }
     .legend .note { display: none; }
-    .place { left: 8px; right: 8px; top: auto; bottom: 10px; width: auto; max-height: 72%; }
+    .place { z-index: 9; left: 8px; right: 8px; top: auto; bottom: 10px; width: auto; max-height: 72%; }
     .tour { left: 8px; right: 8px; top: 8px; width: auto; padding: 14px 16px 12px; }
     .tour h2 { font-size: 17px; } .tour p { font-size: 13px; }
-    .fly { bottom: 12px; }
     .workfab { position: absolute; z-index: 6; top: 10px; left: 10px; }
     .maplibregl-ctrl-top-right { display: none; }
     .pin .lab { font-size: 11.5px; }
@@ -637,7 +650,7 @@ function buildStyle() {
   return {version: 8, glyphs: new URL('fonts/', location.href).href + '{fontstack}/{range}.pbf', sources: sources, layers: layers};
 }
 
-var PAD = phone ? {top: 10, bottom: 10, left: 10, right: 10} : {top: 30, bottom: 130, left: 310, right: 300};
+var PAD = phone ? {top: 10, bottom: Math.round(innerHeight * 0.36) + 10, left: 10, right: 10} : {top: 30, bottom: 130, left: 310, right: 300};
 var map;
 try {
   map = new maplibregl.Map({container: 'map', style: buildStyle(), bounds: CFG.driveBounds, fitBoundsOptions: {padding: PAD},
@@ -929,7 +942,8 @@ map.on('mousemove', function(e) { if (!phone && poiCats().length) map.getCanvas(
 
 var dock = document.createElement('div');
 dock.className = 'dock';
-if (phone) { dock.innerHTML = '<div class="tabs"></div><div class="chiprow"></div><div class="legends"></div><div class="slot"></div>'; document.body.appendChild(dock); }
+if (phone) { dock.innerHTML = '<div class="sheet-head"><div class="grab" role="button" tabindex="0" aria-label="Show or hide the options"></div><div class="tabs"></div></div>' +
+  '<div class="sheet-body"><div class="sheet-in"><div class="chiprow"></div><div class="legends"></div><div class="slot"></div></div></div>'; document.body.appendChild(dock); }
 else document.body.appendChild(dock);
 function chipHtml(m, c) {
   var chk = CHECK.indexOf(c[0]) >= 0, on = isOn(c[0]);
@@ -985,10 +999,84 @@ dock.addEventListener('click', function(e) {
   if (inp) { var k = inp.dataset.k; if (CHECK.indexOf(k) >= 0) { inp.checked ? add(k) : drop(k); } else add(k); return; }
   var chip = t.closest('.chip[data-layer]'), card = t.closest('.card, .tab');
   if (chip) { var cm = chip.dataset.mode; setMode(cm, {layer: chip.dataset.layer, fly: state.mode !== cm}); return; }
+  if (phone && t.closest('.tab') && sheet.snap === 'min') sheetTo('mid');
   if (card && card.dataset.mode !== state.mode) setMode(card.dataset.mode);
 });
 var resizeT = null;
-function resizeSoon() { if (!phone) return; clearTimeout(resizeT); resizeT = setTimeout(function() { map.resize(); }, 60); }
+function resizeSoon() { if (!phone) return; clearTimeout(resizeT); resizeT = setTimeout(sheetFit, 60); }
+
+// ---------------- Phone bottom sheet ----------------
+// Three stops: min (tabs only, nearly all map), mid (default, map keeps well over half), max (all the options).
+var sheet = {snap: 'mid', h: 0}, sdrag = null;
+function sheetStops() {
+  var head = $('.sheet-head', dock).offsetHeight, pb = parseFloat(getComputedStyle(dock).paddingBottom) || 0;
+  var full = head + $('.sheet-in', dock).offsetHeight + pb, vh = innerHeight, top = $('.brand').offsetHeight;
+  var min = head + pb, mid = Math.max(min, Math.min(full, Math.round(vh * 0.36)));
+  return {min: min, mid: mid, max: Math.max(mid, Math.min(full, vh - top - 24))};
+}
+function sheetSet(h, glide) {
+  sheet.h = h;
+  dock.classList.toggle('drag', !glide); document.body.classList.toggle('sheet-drag', !glide);
+  document.documentElement.style.setProperty('--sh', Math.round(h) + 'px');
+}
+function sheetFit() { if (phone && !sdrag) sheetSet(sheetStops()[sheet.snap], true); }
+function sheetTo(k) { sheet.snap = k; sheetFit(); }
+function dragStart(y) { sdrag = {y0: y, y: y, t: Date.now(), h0: sheet.h, v: 0, moved: false}; }
+function dragMove(y) {
+  var st = sheetStops(), h = sdrag.h0 + sdrag.y0 - y, now = Date.now();
+  if (h > st.max) h = st.max + (h - st.max) * 0.25;            // rubber band past the ends
+  if (h < st.min) h = st.min - (st.min - h) * 0.25;
+  sdrag.v = 0.7 * sdrag.v + 0.3 * (sdrag.y - y) / Math.max(1, now - sdrag.t); sdrag.t = now; sdrag.y = y;
+  if (Math.abs(sdrag.y0 - y) > 6) sdrag.moved = true;
+  if (sdrag.moved) sheetSet(h, false);
+}
+function dragEnd() {
+  if (!sdrag) return;
+  var st = sheetStops(), h = sheet.h, ks = ['min', 'mid', 'max'], pick, moved = sdrag.moved, v = sdrag.v;
+  sdrag = null;
+  if (!moved) return false;
+  if (v > 0.4) pick = ks.filter(function(k) { return st[k] > h + 8; })[0] || 'max';            // flick up
+  else if (v < -0.4) pick = ks.filter(function(k) { return st[k] < h - 8; }).pop() || 'min';  // flick down
+  else pick = ks.reduce(function(a, k) { return Math.abs(st[k] - h) < Math.abs(st[a] - h) ? k : a; }, 'mid');
+  sheetTo(pick);
+  return true;
+}
+if (phone) {
+  var head = $('.sheet-head', dock), body = $('.sheet-body', dock), swallow = false;
+  var onGrab = false;
+  head.addEventListener('pointerdown', function(e) { onGrab = !!e.target.closest('.grab'); head.setPointerCapture(e.pointerId); dragStart(e.clientY); });
+  head.addEventListener('pointermove', function(e) { if (sdrag) dragMove(e.clientY); });
+  head.addEventListener('pointerup', function(e) {
+    var tap = sdrag && !sdrag.moved;
+    swallow = dragEnd() === true;
+    if (tap && onGrab) sheetTo(sheet.snap === 'min' ? 'mid' : 'min');
+  });
+  head.addEventListener('pointercancel', function() { dragEnd(); });
+  head.addEventListener('click', function(e) { if (swallow) { e.stopPropagation(); e.preventDefault(); swallow = false; } }, true);
+  $('.grab', dock).addEventListener('keydown', function(e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); sheetTo(sheet.snap === 'min' ? 'mid' : 'min'); } });
+  // Pull the content itself: down from the top of the list slides the sheet down; up grows it before the list scrolls.
+  var cand = null;
+  body.addEventListener('touchstart', function(e) {
+    var t = e.target;
+    cand = t.closest('input, select, textarea, .chiprow, .track, .sw-row') ? null : {y: e.touches[0].clientY, x: e.touches[0].clientX};
+  }, {passive: true});
+  body.addEventListener('touchmove', function(e) {
+    var y = e.touches[0].clientY;
+    if (sdrag) { e.preventDefault(); dragMove(y); return; }
+    if (!cand) return;
+    var dy = y - cand.y, dx = e.touches[0].clientX - cand.x;
+    if (Math.abs(dy) < 8 && Math.abs(dx) < 8) return;
+    var st = sheetStops();
+    if (Math.abs(dy) > Math.abs(dx) && ((dy > 0 && body.scrollTop <= 0) || (dy < 0 && sheet.h < st.max - 2))) {
+      dragStart(cand.y); e.preventDefault(); dragMove(y);
+    }
+    cand = null;
+  }, {passive: false});
+  body.addEventListener('touchend', function() { cand = null; if (sdrag) dragEnd(); });
+  body.addEventListener('touchcancel', function() { cand = null; if (sdrag) dragEnd(); });
+  addEventListener('resize', function() { resizeSoon(); });
+  sheetSet(sheetStops().mid, false);
+}
 
 // ---------------- Legends ----------------
 var legendsBox = phone ? $('.legends', dock) : document.body.appendChild(Object.assign(document.createElement('div'), {className: 'legends'}));

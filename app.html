@@ -175,12 +175,15 @@
   body.dark .maplibregl-ctrl-attrib a { color: #c3d0dc; }
 
   /* Work pin */
-  .pin { cursor: grab; display: flex; align-items: flex-end; gap: 6px; }
-  .pin:active { cursor: grabbing; }
-  .pin svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); }
-  .pin .lab { margin-bottom: 30px; padding: 5px 9px 6px; border-radius: 9px; background: var(--panel); box-shadow: var(--shadow);
-    font-size: 12.5px; font-weight: 650; white-space: nowrap; color: var(--ink); }
-  .pin.p2 .lab { margin-bottom: 24px; }
+  /* Only the pin itself grabs; the label lets drags through so they pan the map */
+  .pin { display: flex; align-items: flex-end; gap: 5px; pointer-events: none; }
+  .pin svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); pointer-events: auto; cursor: grab; }
+  .pin svg:active { cursor: grabbing; }
+  .pin .lab { margin-bottom: 32px; padding: 3px 8px 4px; border-radius: 7px; background: var(--panel); box-shadow: var(--shadow);
+    font-size: 11.5px; font-weight: 650; white-space: nowrap; color: var(--ink); opacity: .92; }
+  .pin .lab small { display: none; }
+  .pin:hover .lab small { display: block; }
+  .pin.p2 .lab { margin-bottom: 26px; }
   .places { padding: 0 13px 12px; margin-top: -4px; font-size: 12px; }
   .places .lbl { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
   .places .seg button { font-size: 12px; padding: 4px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -189,11 +192,11 @@
   .pinmenu .maplibregl-popup-tip { display: none; }
   .pinmenu button { all: unset; display: block; cursor: pointer; padding: 7px 10px; border-radius: 7px; font: 12.5px var(--ui); color: var(--ink); }
   .pinmenu button:hover { background: var(--chip); }
-  body.placing .pin { pointer-events: none; }
+  body.placing .pin, body.placing .pin svg { pointer-events: none; }
   .p2btn { margin-top: 9px; font-size: 12px; padding: 6px 10px; max-width: 100%; box-sizing: border-box; white-space: normal; text-align: left; }
   .p2-link { all: unset; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 8px; display: inline-block; }
   .p2-link:hover { color: var(--text, inherit); }
-  .pin .lab small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+  .pin:hover .lab small { font-size: 10.5px; font-weight: 400; color: var(--muted); }
   .dot { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid #14212f; box-shadow: 0 1px 6px rgba(0,0,0,.45); box-sizing: border-box; }
   body.dark .dot { border-color: var(--accent); background: #14212f; }
 
@@ -327,7 +330,8 @@
     .tour h2 { font-size: 17px; } .tour p { font-size: 13px; }
     .workfab { position: absolute; z-index: 6; top: 10px; left: 10px; }
     .maplibregl-ctrl-top-right { display: none; }
-    .pin .lab { font-size: 11.5px; }
+    .pin .lab { font-size: 11px; }
+    .pin:hover .lab small { display: none; }
   }
   @media (min-width: 641px) { .workfab { display: none; } .tabs, .chiprow { display: none; } }
   @media (prefers-reduced-motion: reduce) { .place, .tour { animation: none; } }

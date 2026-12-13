@@ -49,7 +49,9 @@
   body:not(.dark) .tour-link { color: #1d4f86; }
 
   /* Mode cards */
-  .dock { position: absolute; z-index: 6; top: 12px; right: 12px; width: 276px; display: flex; flex-direction: column; gap: 8px; }
+  .dock { position: absolute; z-index: 6; top: 12px; right: 12px; width: 276px; display: flex; flex-direction: column; gap: 8px;
+    max-height: calc(100% - 24px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+  .dock > * { flex: none; }
   .card { cursor: pointer; display: block; border: 1.5px solid transparent; overflow: hidden; transition: border-color .2s, transform .2s; }
   .card:hover { transform: translateY(-1px); }
   .card.on { border-color: var(--c); }

@@ -175,12 +175,27 @@
   body.dark .maplibregl-ctrl-attrib a { color: #c3d0dc; }
 
   /* Work pin */
-  .pin { cursor: grab; display: flex; align-items: flex-end; gap: 6px; }
-  .pin:active { cursor: grabbing; }
-  .pin svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); }
-  .pin .lab { margin-bottom: 30px; padding: 5px 9px 6px; border-radius: 9px; background: var(--panel); box-shadow: var(--shadow);
-    font-size: 12.5px; font-weight: 650; white-space: nowrap; color: var(--ink); }
-  .pin.p2 .lab { margin-bottom: 24px; }
+  /* Only the pin itself grabs; the label lets drags through so they pan the map */
+  .pin { display: flex; align-items: flex-end; gap: 5px; pointer-events: none; }
+  /* Map pans with the grab hand; the pin uses the move cursor, grows on hover and lifts while dragged */
+  .pin { position: relative; }
+  .pin svg { display: block; filter: drop-shadow(0 2px 4px rgba(0,0,0,.5)); pointer-events: auto; cursor: move;
+    transform-origin: 50% 100%; transition: transform .15s ease, filter .15s ease; }
+  .pin svg:hover { transform: scale(1.1); }
+  .pin.dragging svg { transform: translateY(-10px) scale(1.12); filter: drop-shadow(0 12px 8px rgba(0,0,0,.4)); }
+  .pin .drop { position: absolute; left: 13px; bottom: -3px; width: 14px; height: 6px; border-radius: 50%; background: rgba(0,0,0,.5);
+    box-shadow: 0 0 0 2px rgba(255,255,255,.7); display: none; }
+  .pin.p2 .drop { left: 9px; }
+  .pin.dragging .drop { display: block; }
+  .pin.dragging .lab small { display: block !important; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+  body.pin-drag, body.pin-drag * { cursor: move !important; }
+  @media (prefers-reduced-motion: reduce) { .pin svg { transition: none; } }
+  .pin .lab { margin-bottom: 32px; padding: 3px 8px 4px; border-radius: 7px; background: var(--panel); box-shadow: var(--shadow);
+    font-size: 11.5px; font-weight: 650; white-space: nowrap; color: var(--ink); opacity: .92; }
+  .pin .lab small { display: none; }
+  .pin:hover .lab small { display: block; }
+  .pin.p2 .lab { margin-bottom: 26px; }
+  .pin:not(.p2) .lab { display: none; }
   .places { padding: 0 13px 12px; margin-top: -4px; font-size: 12px; }
   .places .lbl { display: block; font-size: 11px; font-weight: 600; color: var(--muted); margin-bottom: 4px; text-transform: uppercase; letter-spacing: .04em; }
   .places .seg button { font-size: 12px; padding: 4px 2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -189,11 +204,11 @@
   .pinmenu .maplibregl-popup-tip { display: none; }
   .pinmenu button { all: unset; display: block; cursor: pointer; padding: 7px 10px; border-radius: 7px; font: 12.5px var(--ui); color: var(--ink); }
   .pinmenu button:hover { background: var(--chip); }
-  body.placing .pin { pointer-events: none; }
+  body.placing .pin, body.placing .pin svg { pointer-events: none; }
   .p2btn { margin-top: 9px; font-size: 12px; padding: 6px 10px; max-width: 100%; box-sizing: border-box; white-space: normal; text-align: left; }
   .p2-link { all: unset; cursor: pointer; font-size: 12px; font-weight: 600; color: var(--muted); margin-top: 8px; display: inline-block; }
   .p2-link:hover { color: var(--text, inherit); }
-  .pin .lab small { display: block; font-size: 10.5px; font-weight: 400; color: var(--muted); }
+  .pin:hover .lab small { font-size: 10.5px; font-weight: 400; color: var(--muted); }
   .dot { width: 16px; height: 16px; border-radius: 50%; background: #fff; border: 3px solid #14212f; box-shadow: 0 1px 6px rgba(0,0,0,.45); box-sizing: border-box; }
   body.dark .dot { border-color: var(--accent); background: #14212f; }
 
@@ -327,7 +342,8 @@
     .tour h2 { font-size: 17px; } .tour p { font-size: 13px; }
     .workfab { position: absolute; z-index: 6; top: 10px; left: 10px; }
     .maplibregl-ctrl-top-right { display: none; }
-    .pin .lab { font-size: 11.5px; }
+    .pin .lab { font-size: 11px; }
+    .pin:hover .lab small { display: none; }
   }
   @media (min-width: 641px) { .workfab { display: none; } .tabs, .chiprow { display: none; } }
   @media (prefers-reduced-motion: reduce) { .place, .tour { animation: none; } }
@@ -1821,7 +1837,11 @@ pinEl.innerHTML = '<svg width="40" height="50" viewBox="0 0 44 54"><path d="M22 
   '<rect x="17" y="11.5" width="10" height="6" rx="1.5" fill="none" stroke="#fff" stroke-width="2"/><rect x="11.5" y="15" width="21" height="13" rx="2" fill="#fff"/>' +
   '<rect x="11.5" y="20.5" width="21" height="1.6" fill="#14212f"/></svg><div class="lab"><span></span><small>Drag to move</small></div>';
 var pin = new maplibregl.Marker({element: pinEl, draggable: true, anchor: 'bottom-left', offset: [-20, 0]}).setLngLat(DEFAULT).addTo(map);
-function setPinLabel(t) { $('.lab span', pinEl).textContent = t; }
+function setPinLabel(t) {        // no visible label on the work pin; the address shows as the hover tooltip
+  $('.lab span', pinEl).textContent = t;
+  var svg = $('svg', pinEl), tt = $('title', svg) || svg.insertBefore(document.createElementNS('http://www.w3.org/2000/svg', 'title'), svg.firstChild);
+  tt.textContent = t + ' · drag to move, click for options'; pinEl.setAttribute('aria-label', tt.textContent);
+}
 setPinLabel(DEFAULT_LABEL);
 
 // pin menu
@@ -1846,7 +1866,10 @@ document.addEventListener('click', function(e) {
   else if (a === 'reset') $('#work-reset').click();
 });
 function clickable(marker, el, which) {        // a click that wasn't a drag opens the menu
-  var moved = false;
+  var moved = false, hint = $('.lab small', el);
+  el.insertAdjacentHTML('beforeend', '<i class="drop"></i>');
+  marker.on('dragstart', function() { el.classList.add('dragging'); document.body.classList.add('pin-drag'); el.dataset.hint = hint.textContent; hint.textContent = 'Let go to move it here'; });
+  marker.on('dragend', function() { el.classList.remove('dragging'); document.body.classList.remove('pin-drag'); hint.textContent = el.dataset.hint; });
   el.addEventListener('mousedown', function() { moved = false; });
   el.addEventListener('touchstart', function() { moved = false; }, {passive: true});
   marker.on('drag', function() { moved = true; });
